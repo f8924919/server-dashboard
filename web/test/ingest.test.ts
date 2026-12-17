@@ -11,6 +11,7 @@ import full from "../../fixtures/ingest/v1/full.json";
 import hostOnly from "../../fixtures/ingest/v1/host-only.json";
 import podman from "../../fixtures/ingest/v1/podman-unsupported.json";
 import runtimeNone from "../../fixtures/ingest/v1/runtime-none.json";
+import { CRONS } from "../src/worker/cron";
 import worker from "../src/worker/index";
 import { LIMITS } from "../src/worker/ingest/schema";
 import { METRICS_RETENTION_MS, pruneMetrics } from "../src/worker/ingest/store";
@@ -300,7 +301,11 @@ describe("metrics の削除(Cron)", () => {
 		await insertMetric(new Date().toISOString());
 
 		const ctx = createExecutionContext();
-		await worker.scheduled(createScheduledController(), env, ctx);
+		await worker.scheduled(
+			createScheduledController({ cron: CRONS.pruneMetrics }),
+			env,
+			ctx,
+		);
 		await waitOnExecutionContext(ctx);
 
 		const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM metrics").first<{

@@ -41,6 +41,17 @@ export type PackagesDetail = {
 	data: (PackagesData & { upgradable: PackageUpdate[] }) | null;
 };
 
+/**
+ * コンテナの更新の判定(docs/spec/ingest-api.md)。
+ * available: 更新あり、latest: 最新、unknown: 判定不能(reason)、pending: 確認待ち。
+ */
+export type ContainerUpdate = {
+	status: "available" | "latest" | "unknown" | "pending";
+	reason: string | null;
+	/** 確認が古いか、最後の確認が失敗したときだけ、確かめた時刻。 */
+	checked_at: string | null;
+};
+
 export type ContainerItem = {
 	name: string;
 	compose_project: string | null;
@@ -50,6 +61,7 @@ export type ContainerItem = {
 	repo_digests: string[];
 	state: string;
 	started_at: string | null;
+	update: ContainerUpdate;
 };
 
 export type ContainersData = {
@@ -60,6 +72,8 @@ export type ContainersData = {
 	received_at: string;
 	count: number;
 	running: number;
+	/** 更新ありのコンテナの数。 */
+	updates: number;
 };
 
 export type ContainersSummary = {

@@ -55,12 +55,20 @@ UPDATE snapshots SET packages_state = 'failed', packages_ok_at = strftime('%Y-%m
 -- コンテナ: ubuntu と vps は docker、alma は Podman(未対応)。
 UPDATE snapshots SET containers_state = 'ok', containers_ok_at = received_at,
   containers = json('{"runtime":"docker","supported":true,"items":[
-    {"name":"app-web-1","compose_project":"app","compose_service":"web","image":"ghcr.io/example/app:1.4","image_id":"sha256:aaaa","repo_digests":["ghcr.io/example/app@sha256:bbbb"],"state":"running","started_at":"2026-12-10T08:00:00.123456789Z"},
-    {"name":"app-db-1","compose_project":"app","compose_service":"db","image":"postgres:16","image_id":"sha256:cccc","repo_digests":["postgres@sha256:dddd"],"state":"running","started_at":"2026-12-10T08:00:00Z"},
-    {"name":"media-jellyfin-1","compose_project":"media","compose_service":"jellyfin","image":"lscr.io/linuxserver/jellyfin","image_id":"sha256:eeee","repo_digests":["lscr.io/linuxserver/jellyfin@sha256:ffff"],"state":"exited","started_at":"2026-12-01T00:00:00Z"},
-    {"name":"scratch","compose_project":null,"compose_service":null,"image":"mytool","image_id":"sha256:1111","repo_digests":[],"state":"created","started_at":null}
+    {"name":"app-web-1","compose_project":"app","compose_service":"web","image":"ghcr.io/example/app:1.4","image_id":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","repo_digests":["ghcr.io/example/app@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],"state":"running","started_at":"2026-12-10T08:00:00.123456789Z"},
+    {"name":"app-db-1","compose_project":"app","compose_service":"db","image":"postgres:16","image_id":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","repo_digests":["postgres@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"],"state":"running","started_at":"2026-12-10T08:00:00Z"},
+    {"name":"media-jellyfin-1","compose_project":"media","compose_service":"jellyfin","image":"lscr.io/linuxserver/jellyfin","image_id":"sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","repo_digests":["lscr.io/linuxserver/jellyfin@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"],"state":"exited","started_at":"2026-12-01T00:00:00Z"},
+    {"name":"scratch","compose_project":null,"compose_service":null,"image":"mytool","image_id":"sha256:1111111111111111111111111111111111111111111111111111111111111111","repo_digests":[],"state":"created","started_at":null}
   ]}')
   WHERE server_id IN ('dev-ubuntu', 'dev-vps');
 UPDATE snapshots SET containers_state = 'ok', containers_ok_at = received_at,
   containers = json('{"runtime":"podman","supported":false,"items":[]}')
   WHERE server_id = 'dev-alma';
+
+-- コンテナの更新の判定(Cron が書く表)。app:1.4 は更新あり、postgres は最新、jellyfin は前回の確認が失敗。
+INSERT INTO image_checks (ref, arch, head_digest, head_at, platform_digest, platform_of, config_digest, checked_at, error, seen_at) VALUES
+  ('ghcr.io/example/app:1.4', 'amd64', 'sha256:2222222222222222222222222222222222222222222222222222222222222222', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-20 minutes'), 'sha256:3333333333333333333333333333333333333333333333333333333333333333', 'sha256:2222222222222222222222222222222222222222222222222222222222222222', NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-20 minutes'), NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  ('docker.io/library/postgres:16', 'amd64', 'sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-20 minutes'), NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-20 minutes'), NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  ('lscr.io/linuxserver/jellyfin:latest', 'amd64', 'sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 hours'), NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-20 minutes'), 'rate_limited', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+INSERT INTO manifest_platforms (repo, digest, arch, status, platform_digest, fetched_at, seen_at) VALUES
+  ('ghcr.io/example/app', 'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'amd64', 'ok', 'sha256:4444444444444444444444444444444444444444444444444444444444444444', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));

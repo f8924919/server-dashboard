@@ -1,0 +1,193 @@
+import { describe, expect, it } from "vitest";
+import {
+	allowedRealm,
+	BudgetExhausted,
+	MAX_BODY_BYTES,
+	parseChallenge,
+	RegistryClient,
+	RegistryError,
+	selectPlatform,
+} from "../src/worker/registry/client";
+import { dg, FakeRegistry, INDEX } from "./fake-registry";
+
+async function kind(p: Promise<unknown>): Promise<string> {
+	try {
+		await p;
+		return "ok";
+	} catch (e) {
+		if (e instanceof RegistryError) return e.kind;
+		if (e instanceof BudgetExhausted) return "budget";
+		throw e;
+	}
+}
+
+describe("RegistryClient", () => {
+	it("匿名の HEAD → 401 → token → HEAD。challenge と token を使い回す", async () => {
+		const r = new FakeRegistry();
+		r.tag("registry-1.docker.io", "library/nginx", "latest", dg("a"));
+		r.index(dg("a"), [["arm64", dg("b")]]);
+		const c = new RegistryClient(r.fetch, 10);
+		const h = await c.manifest("docker.io", "library/nginx", "latest", "HEAD");
+		expect(h).toEqual({ digest: dg("a"), mediaType: INDEX, body: undefined });
+		expect(r.log).toEqual([
+			"HEAD https://registry-1.docker.io/v2/library/nginx/manifests/latest",
+			"GET https://auth.docker.io/token?service=registry-1.docker.io&scope=repository%3Alibrary%2Fnginx%3Apull",
+			"HEAD https://registry-1.docker.io/v2/library/nginx/manifests/latest",
+		]);
+		const g = await c.manifest("docker.io", "library/nginx", dg("a"), "GET");
+		expect(selectPlatform(g.body, "arm64")).toEqual({ digest: dg("b") });
+		expect(r.log).toHaveLength(4); // token を使い回す
+		expect(c.used).toBe(4);
+	});
+
+	it("lscr.io は ghcr.io の token を使う", async () => {
+		const r = new FakeRegistry();
+		r.tag("lscr.io", "linuxserver/app", "latest", dg("a"));
+		r.index(dg("a"), []);
+		const c = new RegistryClient(r.fetch, 10);
+		await c.manifest("lscr.io", "linuxserver/app", "latest", "HEAD");
+		expect(r.count("https://ghcr.io/token")).toBe(1);
+	});
+
+	const badRealms: [string, string][] = [
+		["一覧に無いホスト", "https://evil.example/token"],
+		["http", "http://auth.docker.io/token"],
+		["ポート付き", "https://auth.docker.io:8443/token"],
+		["userinfo", "https://user@auth.docker.io/token"],
+		["別のレジストリの発行元", "https://ghcr.io/token"],
+		["URL でない", "not a url"],
+	];
+	for (const [name, realm] of badRealms) {
+		it(`realm が${name}なら token を取りに行かない`, async () => {
+			const r = new FakeRegistry();
+			r.realm["registry-1.docker.io"] = realm;
+			const c = new RegistryClient(r.fetch, 10);
+			expect(
+				await kind(c.manifest("docker.io", "library/nginx", "latest", "HEAD")),
+			).toBe("realm_not_allowed");
+			expect(r.log).toHaveLength(1);
+		});
+	}
+
+	it("状態ごとの失敗の区分", async () => {
+		for (const [status, want] of [
+			[404, "not_found"],
+			[429, "rate_limited"],
+			[403, "unauthorized"],
+			[500, "http"],
+			[302, "http"], // 転送には従わない
+		] as const) {
+			const r = new FakeRegistry();
+			r.failures.push({ match: "/manifests/", status, method: "HEAD" });
+			const c = new RegistryClient(r.fetch, 10);
+			expect(
+				await kind(c.manifest("ghcr.io", "a/b", "latest", "HEAD")),
+				String(status),
+			).toBe(want);
+		}
+	});
+
+	it("token を付けても 401 なら unauthorized", async () => {
+		const r = new FakeRegistry();
+		r.fetch = async (req) => {
+			r.log.push(req.url);
+			if (req.url.includes("/token")) return Response.json({ token: "x" });
+			return new Response(null, {
+				status: 401,
+				headers: { "WWW-Authenticate": 'Bearer realm="https://ghcr.io/token"' },
+			});
+		};
+		const c2 = new RegistryClient(r.fetch, 10);
+		expect(await kind(c2.manifest("ghcr.io", "a/b", "latest", "HEAD"))).toBe(
+			"unauthorized",
+		);
+		expect(r.log).toHaveLength(3);
+	});
+
+	it("届かなければ network", async () => {
+		const c = new RegistryClient(async () => {
+			throw new Error("boom");
+		}, 10);
+		expect(await kind(c.manifest("ghcr.io", "a/b", "latest", "HEAD"))).toBe(
+			"network",
+		);
+	});
+
+	it("本文の上限を超えたら読まない", async () => {
+		const big = "x".repeat(MAX_BODY_BYTES + 1);
+		const c = new RegistryClient(
+			async () =>
+				new Response(big, {
+					headers: { "Docker-Content-Digest": dg("a"), "Content-Type": INDEX },
+				}),
+			10,
+		);
+		expect(await kind(c.manifest("ghcr.io", "a/b", "latest", "GET"))).toBe(
+			"http",
+		);
+	});
+
+	it("予算を超えて送らない", async () => {
+		const r = new FakeRegistry();
+		const c = new RegistryClient(r.fetch, 2);
+		expect(await kind(c.manifest("ghcr.io", "a/b", "latest", "HEAD"))).toBe(
+			"budget",
+		);
+		expect(r.log).toHaveLength(2);
+	});
+});
+
+describe("selectPlatform", () => {
+	it("attestation(unknown)を除き、arch が 1 つなら選ぶ", () => {
+		const body = {
+			manifests: [
+				{ digest: dg("1"), platform: { os: "linux", architecture: "amd64" } },
+				{ digest: dg("2"), platform: { os: "linux", architecture: "arm64" } },
+				{
+					digest: dg("3"),
+					platform: { os: "unknown", architecture: "unknown" },
+				},
+			],
+		};
+		expect(selectPlatform(body, "arm64")).toEqual({ digest: dg("2") });
+		expect(selectPlatform(body, "riscv64")).toEqual({ error: "no_platform" });
+	});
+	it("同じ arch が複数(variant)なら決めない", () => {
+		const body = {
+			manifests: [
+				{
+					digest: dg("1"),
+					platform: { os: "linux", architecture: "arm", variant: "v6" },
+				},
+				{
+					digest: dg("2"),
+					platform: { os: "linux", architecture: "arm", variant: "v7" },
+				},
+			],
+		};
+		expect(selectPlatform(body, "arm")).toEqual({
+			error: "ambiguous_platform",
+		});
+	});
+});
+
+describe("parseChallenge と allowedRealm", () => {
+	it("realm と service を読む", () => {
+		expect(
+			parseChallenge(
+				'Bearer realm="https://auth.docker.io/token",service="registry.docker.io",scope="x"',
+			),
+		).toEqual({
+			realm: "https://auth.docker.io/token",
+			service: "registry.docker.io",
+		});
+		expect(parseChallenge('Basic realm="x"')).toBeNull();
+	});
+	it("組で絞る", () => {
+		expect(
+			allowedRealm("docker.io", "https://auth.docker.io/token"),
+		).not.toBeNull();
+		expect(allowedRealm("lscr.io", "https://ghcr.io/token")).not.toBeNull();
+		expect(allowedRealm("ghcr.io", "https://auth.docker.io/token")).toBeNull();
+	});
+});

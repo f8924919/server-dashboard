@@ -1,6 +1,7 @@
 import {
 	index,
 	integer,
+	primaryKey,
 	real,
 	sqliteTable,
 	text,
@@ -90,3 +91,72 @@ export const metrics = sqliteTable(
 		index("metrics_received_idx").on(t.receivedAt),
 	],
 );
+
+/** 確認の失敗の区分(docs/spec/ingest-api.md の「コンテナの更新の判定」)。 */
+export const CHECK_ERRORS = [
+	"unauthorized",
+	"not_found",
+	"rate_limited",
+	"realm_not_allowed",
+	"no_platform",
+	"ambiguous_platform",
+	"http",
+	"network",
+] as const;
+export type CheckError = (typeof CHECK_ERRORS)[number];
+
+/** (参照, arch)ごとの、レジストリの今の状態。Cron が書き、API が判定に読む。 */
+export const imageChecks = sqliteTable(
+	"image_checks",
+	{
+		/** 正規化した参照。例 docker.io/library/nginx:latest */
+		ref: text("ref").notNull(),
+		/** サーバーの host.arch(GOARCH の名前)。 */
+		arch: text("arch").notNull(),
+		/** 最後に成功した HEAD での、タグの digest。 */
+		headDigest: text("head_digest"),
+		headAt: text("head_at"),
+		/** platformOf(タグの digest)について求めた、その arch の manifest の digest。 */
+		platformDigest: text("platform_digest"),
+		platformOf: text("platform_of"),
+		/** platformDigest の manifest の config の digest。手元の digest がレジストリに無いときだけ求める。 */
+		configDigest: text("config_digest"),
+		/** 最後に確かめた時刻(成否を問わない)。 */
+		checkedAt: text("checked_at"),
+		/** 最後の確認の失敗の区分。成功したら NULL。 */
+		error: text("error", { enum: CHECK_ERRORS }),
+		/** 最後に、どれかのサーバーのコンテナがこの参照を使っていた時刻。 */
+		seenAt: text("seen_at").notNull(),
+	},
+	(t) => [
+		primaryKey({ columns: [t.ref, t.arch] }),
+		index("image_checks_checked_idx").on(t.checkedAt),
+		index("image_checks_seen_idx").on(t.seenAt),
+	],
+);
+
+export type ImageCheck = typeof imageChecks.$inferSelect;
+
+/** digest で取った manifest(または index)の、その arch の manifest の digest。中身は変わらないので使い回す。 */
+export const manifestPlatforms = sqliteTable(
+	"manifest_platforms",
+	{
+		/** 正規化したリポジトリ。例 docker.io/library/nginx */
+		repo: text("repo").notNull(),
+		digest: text("digest").notNull(),
+		arch: text("arch").notNull(),
+		/** ok なら platformDigest がある。 */
+		status: text("status", {
+			enum: ["ok", "not_found", "no_platform", "ambiguous_platform"],
+		}).notNull(),
+		platformDigest: text("platform_digest"),
+		fetchedAt: text("fetched_at").notNull(),
+		seenAt: text("seen_at").notNull(),
+	},
+	(t) => [
+		primaryKey({ columns: [t.repo, t.digest, t.arch] }),
+		index("manifest_platforms_seen_idx").on(t.seenAt),
+	],
+);
+
+export type ManifestPlatform = typeof manifestPlatforms.$inferSelect;

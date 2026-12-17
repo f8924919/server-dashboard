@@ -384,6 +384,10 @@ td .meter .meter-label {
 .containers-table {
 	table-layout: fixed;
 }
+/* 長いイメージ名やコンテナ名を、隣の列に重ねずに折り返す。 */
+.containers-table td {
+	overflow-wrap: anywhere;
+}
 
 @media (max-width: 600px) {
 	main {
