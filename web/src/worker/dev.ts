@@ -42,6 +42,7 @@ export default {
 			...env,
 			ACCESS_TEAM_DOMAIN: DEV_TEAM_DOMAIN,
 			ACCESS_AUD: DEV_AUD,
+			OPERATOR_EMAILS: DEV_EMAIL,
 		};
 		return app.fetch(new Request(request, { headers }), devEnv, ctx);
 	},

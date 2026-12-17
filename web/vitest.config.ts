@@ -15,6 +15,8 @@ export default defineConfig(async () => {
 					bindings: {
 						ACCESS_TEAM_DOMAIN: "test-team.cloudflareaccess.com",
 						ACCESS_AUD: "test-aud",
+						// helpers.ts の userClaims。viewerClaims の利用者は含めない。
+						OPERATOR_EMAILS: " Owner@Example.com ,other@example.com",
 						TEST_MIGRATIONS: migrations,
 					},
 				},

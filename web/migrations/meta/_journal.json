@@ -36,6 +36,13 @@
       "when": 1797497481301,
       "tag": "0004_image_checks",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797503837849,
+      "tag": "0005_audit_log",
+      "breakpoints": true
     }
   ]
 }

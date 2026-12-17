@@ -1,0 +1,298 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, useState } from "react";
+import type {
+	MeResponse,
+	ServerCreateInput,
+	ServerPatchInput,
+	SettingsServer,
+	SettingsServersResponse,
+} from "../../shared/api";
+import { getJson, sendJson } from "../api";
+import { dateTime, relativeTime } from "../format";
+import { QueryState } from "../QueryState";
+
+const SERVERS_KEY = ["settings-servers"];
+
+/** 設定を変えたら、サーバーを表示するほかの画面のデータも取り直す。 */
+function useRefreshAfterChange() {
+	const qc = useQueryClient();
+	return () =>
+		Promise.all(
+			[SERVERS_KEY, ["servers"], ["updates"]].map((queryKey) =>
+				qc.invalidateQueries({ queryKey }),
+			),
+		);
+}
+
+export function Settings() {
+	const me = useQuery({
+		queryKey: ["me"],
+		queryFn: () => getJson<MeResponse>("/api/me"),
+		refetchInterval: false,
+	});
+	const operator = me.data?.role === "operator";
+	const q = useQuery({
+		queryKey: SERVERS_KEY,
+		queryFn: () => getJson<SettingsServersResponse>("/api/settings/servers"),
+		enabled: operator,
+	});
+
+	return (
+		<>
+			<h1>設定</h1>
+			<QueryState query={me} title="利用者の情報" />
+			{me.data && !operator && (
+				<p className="muted">設定を変える権限がありません。</p>
+			)}
+			{operator && (
+				<>
+					<QueryState query={q} title="サーバーの一覧" />
+					{q.data && <ServerTable servers={q.data.servers} />}
+					<RegisterForm />
+					<TokenSteps />
+				</>
+			)}
+		</>
+	);
+}
+
+function ServerTable({ servers }: { servers: SettingsServer[] }) {
+	if (servers.length === 0) {
+		return <p className="empty">登録されたサーバーがありません。</p>;
+	}
+	return (
+		<section>
+			<h2>サーバー</h2>
+			<div className="table-wrap">
+				<table className="settings-table">
+					<thead>
+						<tr>
+							<th>表示名</th>
+							<th>Client ID</th>
+							<th>状態</th>
+							<th>登録日時</th>
+							<th>最終受信</th>
+							<th>操作</th>
+						</tr>
+					</thead>
+					<tbody>
+						{servers.map((s) => (
+							<ServerRow key={s.id} server={s} />
+						))}
+					</tbody>
+				</table>
+			</div>
+		</section>
+	);
+}
+
+function ServerRow({ server: s }: { server: SettingsServer }) {
+	const [editing, setEditing] = useState(false);
+	const [name, setName] = useState(s.display_name);
+	const [clientId, setClientId] = useState(s.access_client_id);
+	const refresh = useRefreshAfterChange();
+	const m = useMutation({
+		mutationFn: (body: ServerPatchInput) =>
+			sendJson<SettingsServer>(
+				"PATCH",
+				`/api/settings/servers/${encodeURIComponent(s.id)}`,
+				body,
+			),
+		onSuccess: () => setEditing(false),
+		onSettled: refresh,
+	});
+
+	const startEdit = () => {
+		setName(s.display_name);
+		setClientId(s.access_client_id);
+		m.reset();
+		setEditing(true);
+	};
+
+	const save = (e: FormEvent) => {
+		e.preventDefault();
+		const body: ServerPatchInput = {};
+		if (name.trim() !== s.display_name) body.display_name = name;
+		if (clientId.trim() !== s.access_client_id) {
+			if (
+				!window.confirm(
+					`Client ID を変えると、古い Service Token(${s.access_client_id})からの送信は拒否されます。変えますか?`,
+				)
+			)
+				return;
+			body.access_client_id = clientId;
+		}
+		if (Object.keys(body).length === 0) {
+			setEditing(false);
+			return;
+		}
+		m.mutate(body);
+	};
+
+	const toggle = () => {
+		if (
+			s.enabled &&
+			!window.confirm(
+				`「${s.display_name}」を無効にします。以後の送信は拒否され、ダッシュボードから外れます(データは残ります)。`,
+			)
+		)
+			return;
+		m.mutate({ enabled: !s.enabled });
+	};
+
+	const formId = `edit-${s.id}`;
+	return (
+		<tr className={s.enabled ? undefined : "faded-row"}>
+			{editing ? (
+				<>
+					<td>
+						<input
+							form={formId}
+							aria-label="表示名"
+							value={name}
+							onChange={(e) => setName(e.target.value)}
+							maxLength={64}
+							required
+						/>
+					</td>
+					<td>
+						<input
+							form={formId}
+							aria-label="Client ID"
+							className="mono"
+							value={clientId}
+							onChange={(e) => setClientId(e.target.value)}
+							maxLength={128}
+							required
+						/>
+					</td>
+				</>
+			) : (
+				<>
+					<td>{s.display_name}</td>
+					<td className="mono">{s.access_client_id}</td>
+				</>
+			)}
+			<td>{s.enabled ? "有効" : "無効"}</td>
+			<td title={s.created_at}>{dateTime(s.created_at)}</td>
+			<td title={s.last_received_at ?? undefined}>
+				{s.last_received_at ? relativeTime(s.last_received_at) : "未受信"}
+			</td>
+			<td className="actions">
+				{editing ? (
+					<form id={formId} onSubmit={save}>
+						<button type="submit" disabled={m.isPending}>
+							保存
+						</button>
+						<button
+							type="button"
+							onClick={() => setEditing(false)}
+							disabled={m.isPending}
+						>
+							やめる
+						</button>
+					</form>
+				) : (
+					<>
+						<button type="button" onClick={startEdit} disabled={m.isPending}>
+							編集
+						</button>
+						<button type="button" onClick={toggle} disabled={m.isPending}>
+							{s.enabled ? "無効にする" : "有効に戻す"}
+						</button>
+					</>
+				)}
+				{m.isError && (
+					<p className="form-error" role="alert">
+						{m.error.message}
+					</p>
+				)}
+			</td>
+		</tr>
+	);
+}
+
+function RegisterForm() {
+	const [name, setName] = useState("");
+	const [clientId, setClientId] = useState("");
+	const refresh = useRefreshAfterChange();
+	const m = useMutation({
+		mutationFn: (body: ServerCreateInput) =>
+			sendJson<SettingsServer>("POST", "/api/settings/servers", body),
+		onSuccess: () => {
+			setName("");
+			setClientId("");
+		},
+		onSettled: refresh,
+	});
+	const submit = (e: FormEvent) => {
+		e.preventDefault();
+		m.mutate({ display_name: name, access_client_id: clientId });
+	};
+	return (
+		<section>
+			<h2>サーバーを登録する</h2>
+			<form className="register-form" onSubmit={submit}>
+				<label>
+					表示名
+					<input
+						value={name}
+						onChange={(e) => setName(e.target.value)}
+						maxLength={64}
+						required
+					/>
+				</label>
+				<label>
+					Service Token の Client ID
+					<input
+						className="mono"
+						value={clientId}
+						onChange={(e) => setClientId(e.target.value)}
+						maxLength={128}
+						required
+					/>
+				</label>
+				<button type="submit" disabled={m.isPending}>
+					{m.isPending ? "登録中…" : "登録"}
+				</button>
+			</form>
+			{m.isError && (
+				<p className="form-error" role="alert">
+					{m.error.message}
+				</p>
+			)}
+			{m.isSuccess && (
+				<p className="muted" role="status">
+					「{m.data.display_name}」を登録しました。
+				</p>
+			)}
+		</section>
+	);
+}
+
+function TokenSteps() {
+	return (
+		<section>
+			<h2>Service Token の用意</h2>
+			<ol className="steps">
+				<li>
+					Cloudflare Zero Trust のダッシュボードの Access の Service Auth
+					で、サーバーごとに Service Token を作る。Client Secret
+					は作ったときにしか表示されないので、すぐ控える。
+				</li>
+				<li>
+					このアプリの Access のアプリケーションに、<code>/api/ingest</code> を
+					Service Auth で通すポリシーを置き、その Token を含める。
+				</li>
+				<li>
+					上のフォームで、表示名と Client ID を登録する。Client Secret
+					はここに入力しない。
+				</li>
+				<li>
+					サーバーの <code>/etc/server-agent/</code> の設定に、Client ID と
+					Client Secret を書く(手順は <code>agent/README.md</code>)。
+				</li>
+			</ol>
+		</section>
+	);
+}

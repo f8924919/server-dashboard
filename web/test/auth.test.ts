@@ -11,6 +11,7 @@ import {
 	sign,
 	testApp,
 	userClaims,
+	viewerClaims,
 } from "./helpers";
 
 let keys: Keys;
@@ -151,12 +152,16 @@ describe("設定が欠けているとき", () => {
 });
 
 describe("利用者(ブラウザ)", () => {
-	it("/api/me は email と役割を返す", async () => {
-		const token = await sign(keys, userClaims);
-		const res = await get("/api/me", token);
+	it("/api/me は email と役割を返す(OPERATOR_EMAILS にあれば operator)", async () => {
+		const res = await get("/api/me", await sign(keys, userClaims));
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({
 			email: "owner@example.com",
+			role: "operator",
+		});
+		const viewer = await get("/api/me", await sign(keys, viewerClaims));
+		expect(await viewer.json()).toEqual({
+			email: "viewer@example.com",
 			role: "viewer",
 		});
 	});

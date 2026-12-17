@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { getServer, listServers } from "./api/servers";
+import { settingsRoutes } from "./api/settings";
 import { listUpdates } from "./api/updates";
 import {
 	type AuthVariables,
@@ -36,10 +37,15 @@ export function createApp({ getKey }: AppOptions) {
 		c.json(await listUpdates(c.env.DB, new Date())),
 	);
 
+	api.route("/settings", settingsRoutes());
+
 	api.get("/me", requireUser, (c) => {
 		const principal = c.get("principal");
 		if (principal.kind !== "user") return c.json({ error: "forbidden" }, 403);
-		return c.json({ email: principal.email, role: roleOf(principal) });
+		return c.json({
+			email: principal.email,
+			role: roleOf(principal, c.env.OPERATOR_EMAILS),
+		});
 	});
 
 	// 記録先のサーバーは requireServer が認証から決める。

@@ -7,7 +7,7 @@
 ## 利用者
 
 - 所有者 1 人。Cloudflare Access でログインしたブラウザ(PC、スマートフォン)から使う。
-- 利用者を増やすときは、Access のポリシーで行う。アプリ側の権限は、将来の拡張に備えて `viewer` と `operator` の 2 つを想定するが、MVP では全員を `viewer` として扱う。
+- 利用者を増やすときは、Access のポリシーで行う。アプリ側の権限は `viewer` と `operator` の 2 つ。Worker の Secret `OPERATOR_EMAILS`(カンマ区切りのメールアドレス)にある利用者が `operator` で、設定(④)を変えられる。ほかの利用者は `viewer` で、見るだけ。`OPERATOR_EMAILS` が空なら全員 `viewer`。
 
 ## 範囲
 

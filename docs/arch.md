@@ -64,15 +64,17 @@ docs/
 | (`snapshots` の列) | コンテナの一覧。パッケージと同じく、最後に集められた一覧を JSON で 1 列に置き、状態と、集めた受信の時刻を別の列に置く |
 | `image_checks` | (参照, arch)ごとの、タグの digest、その arch の manifest の digest、確認の時刻と失敗の区分、最後に使われた時刻 |
 | `manifest_platforms` | (リポジトリ, digest, arch)ごとの、その arch の manifest の digest。digest で取った中身は変わらないので使い回す |
-| `audit_log` | 設定の変更(将来は操作)の記録。誰が、いつ、何を |
+| `audit_log` | 設定の変更(将来は操作)の記録。時刻、利用者の email、操作(`server.create`、`server.update`、`server.disable`、`server.enable`)、対象のサーバーの id、変わった項目の前後(JSON)。消さない。変更と同じ D1 の batch(1 つのトランザクション)で書く |
 
 ## 認証
 
 - 画面と API: Access のアプリでホスト名全体を保護する。Worker は、静的ファイルも含むすべての要求で `Cf-Access-Jwt-Assertion` を検証する(RS256 の署名、`aud`、発行元 `https://<チームのドメイン>`、期限)。検証できなければ `401`。そのため `run_worker_first: true` にしている。
-- 主体: JWT に `email` があれば利用者、無く `common_name` があればサーバー(Service Token の Client ID)。利用者向けの API はサーバーを `403`、`/api/ingest` は利用者を `403` にする。役割の判定は `roleOf` の 1 か所で、MVP は全員 `viewer`。
+- 主体: JWT に `email` があれば利用者、無く `common_name` があればサーバー(Service Token の Client ID)。利用者向けの API はサーバーを `403`、`/api/ingest` は利用者を `403` にする。役割の判定は `roleOf` の 1 か所で、Secret `OPERATOR_EMAILS` にある email(大文字小文字と前後の空白を無視)なら `operator`、ほかは `viewer`。設定の API は `operator` だけを通す。
+- 設定の書き込み(`/api/settings/*` の POST、PATCH)は、偽の要求の対策として、`Origin` が自分の origin と一致し、`Content-Type` が `application/json` で、`Sec-Fetch-Site` があれば `same-origin` の要求だけを受け付ける。Access は Cookie で通すので、別のサイトのページからの要求にも JWT が付くため。`/api/ingest` には掛けない(エージェントは `Origin` を送らない)。
+- 変更は、読んだ値と一致する行だけを書き換える。間に別の変更が入っていれば `409` にし、記録も書かない。
 - 取り込み: サーバーごとに Service Token を作る。Access のポリシーで、`/api/ingest` を Service Auth で通す。Worker は、JWT の `common_name` で `servers` の有効な行を引き、記録先はその行だけで決める。**(Client ID が `common_name` に入る形は推測。手順 7 で実物の JWT で確かめる)**
 - `workers.dev` の経路とプレビュー URL は無効にする。
-- `ACCESS_TEAM_DOMAIN`(スキームや `/` を含まないホスト名だけ。通常は `<team>.cloudflareaccess.com`)と `ACCESS_AUD` は Secrets に置き、リポジトリに書かない。無いか形が違えば、すべての要求に `500` を返す。
+- `ACCESS_TEAM_DOMAIN`(スキームや `/` を含まないホスト名だけ。通常は `<team>.cloudflareaccess.com`)、`ACCESS_AUD`、`OPERATOR_EMAILS` は Secrets に置き、リポジトリに書かない。`ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` が無いか形が違えば、すべての要求に `500` を返す。`OPERATOR_EMAILS` が無いか空なら、全員を `viewer` として扱う(設定を変えられない側に倒す)。`OPERATOR_EMAILS` は `secrets.required` に入れているので、デプロイの前に入れておく。
 - 検証を飛ばす設定は作らない。テストは、アプリを作る関数(`createApp`)に、テスト内で作った鍵の JWKS を渡す。
 - ローカルの開発: `vite.config.ts` は、開発サーバー(`vite` の `serve`)のときだけ、Worker の入口を `src/worker/dev.ts` に替える。dev.ts は起動のたびに鍵を作り、`dev@example.com` の JWT を、ヘッダーが無い要求に付けてから、本番と同じ `createApp` の検証に通す。発行元と `aud` も dev.ts の中の値(`dev-team.invalid`、`dev-aud`)で上書きするので、本物の Access の設定は使わない。
 - 本番のビルドに dev.ts が混ざると、認証が無効になる。`pnpm check` の `check:no-dev-entry`(`scripts/assert-no-dev-entry.mjs`)が、ビルド結果に dev.ts だけにある文字列が無いことを確かめる。
@@ -91,7 +93,7 @@ docs/
 ## 将来の拡張に備えた点
 
 - **サーバーへの操作**: Worker からサーバーへ接続しない。エージェントが取り込みの応答の `commands` を受け取って実行する形にする(受信用のポートが要らない)。MVP では `commands` は常に空で、エージェントも読まない。
-- **権限**: 利用者の役割(`viewer`、`operator`)を判定する箇所を 1 か所にまとめる。MVP は全員 `viewer`。
+- **権限**: 利用者の役割(`viewer`、`operator`)を判定する箇所を 1 か所(`roleOf`)にまとめる。MVP の `operator` ができるのは設定の変更だけ。
 - **記録**: 設定の変更を `audit_log` に残す。操作を足すとき、同じ表に残す。
 - **取り込み API の版**: `schema_version` を持ち、Worker は現在と 1 つ前を受け付ける。
 - **収集する項目の追加**: エージェントの収集を、種類ごと(host、resources、packages、containers)に分け、足しやすくする。
