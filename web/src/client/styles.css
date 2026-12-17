@@ -377,6 +377,14 @@ td .meter .meter-label {
 	justify-content: start;
 }
 
+.card-stale .pkg-line {
+	opacity: 0.55;
+}
+/* プロジェクトごとの表で、列の幅をそろえる。 */
+.containers-table {
+	table-layout: fixed;
+}
+
 @media (max-width: 600px) {
 	main {
 		padding: 12px;

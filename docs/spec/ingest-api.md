@@ -82,6 +82,8 @@ Content-Type: application/json
   - dnf では、`name` に arch を付ける(`glibc.x86_64`)。同じ名前で arch の違うパッケージがあるため。`current` は、入っている版が複数あれば(kernel など)` / ` でつなぐ。入っていない(新しい依存)なら空文字列。
   - dnf の取り方: `dnf -q -C check-update`(終了コード 100 = 更新あり、0 = 無し)。`-C` で、ネットワークから取り直さずシステムのキャッシュだけを読む(root でない利用者でも、systemd の制限の下で読めることを AlmaLinux 9 の実機で確かめた)。現在の版は `rpm -qa`、セキュリティは `dnf -q -C updateinfo list --security --available` に name.arch が挙がるか(アドバイザリより新しい版が出ていることがあるので、版では比べない)。updateinfo が失敗したら、一覧は送り、`security` を `null` にして `errors` に理由を書く。`security` は、apt では取得元が `-security` のリポジトリか、dnf では `dnf updateinfo` でセキュリティの更新に挙がっているかで決める。判定できなければ `null`。
 - `reboot_required` は、Ubuntu では `/var/run/reboot-required` の有無、dnf の系統では `needs-restarting -r` の結果。単体の `needs-restarting`(dnf-utils)が無ければ、dnf のプラグイン版 `dnf needs-restarting -r`(dnf-plugins-core)を使う。文言を英語に固定するため `LC_ALL=C` で実行する(日本語のロケールでは文言が日本語になる)。`needs-restarting` はエラーのときも終了コード 1 を返すので、終了コードと標準出力の文言(「Reboot is required」/「Reboot should not be necessary」)の両方が合うときだけ `true`/`false` にする。それ以外は `null`。
+- docker のコンテナは、Docker Engine API(既定の socket は `/var/run/docker.sock`、設定の `docker_socket` で変えられる)の GET だけで集める。一覧(`/containers/json?all=1`)、コンテナごとの inspect(`image` は `Config.Image`、`started_at` は `State.StartedAt`)、イメージごとの inspect(`repo_digests` は `RepoDigests`)。停止中のコンテナも含める。「稼働中」は `state` が `running` のものだけを指す(`restarting`、`paused` は含めない)。画面の「稼働 m」と、本文を減らす順で使う。コンテナの収集全体に 30 秒の締め切りを設け、超えたら `containers: null` にする。
+- `name` は先頭の `/` を除いた名前。`state` は Docker の状態(`running`、`exited` など)をそのまま送る。`started_at` は、一度も起動していなければ `null`。
 - `compose_project` と `compose_service` は、コンテナのラベル `com.docker.compose.project` と `com.docker.compose.service` から取る。Compose 以外のコンテナでは `null`。Compose のファイルの場所や環境変数は送らない。
 - 時刻は UTC の RFC 3339。大きさはバイト、時間は秒。
 - 知らない項目は無視する(エージェントが先に新しくなっても受け付けられるように)。
@@ -108,7 +110,7 @@ Content-Type: application/json
 | バイト、`uptime_sec` | 0 以上の安全な整数(2^53 − 1 まで) |
 | 件数 | `disks` 64、`errors` 20、`upgradable` 2000、`containers.items` 500、`repo_digests` 16 |
 
-エージェントは、送る前に同じ制限に収める(件数は切り詰め、文字列は切り、`errors` に書く)。本文全体の 256 KiB にも収める。超えるときは `upgradable` を、セキュリティの更新を先に残して切り詰める。1 つの項目のために本文全体が拒否され、サーバーが Stale に見え続けることを避けるため。
+エージェントは、送る前に同じ制限に収める(件数は切り詰め、文字列は切り、`errors` に書く)。本文全体の 256 KiB にも収める。超えるときは、一覧の後ろを次の順に減らす(`packages` と `containers` の有無と無関係に)。`upgradable` のセキュリティでないもの、停止中のコンテナ、`upgradable` のセキュリティが不明のもの、稼働中のコンテナ、`upgradable` のセキュリティのもの。`containers.items` の件数を 500 に切り詰めるときも、稼働中を先に残す。1 つの項目のために本文全体が拒否され、サーバーが Stale に見え続けることを避けるため。
 
 ## 応答
 

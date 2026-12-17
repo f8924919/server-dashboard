@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -70,37 +71,122 @@ func decode(t *testing.T, b []byte) any {
 	return v
 }
 
+var testNow = time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC)
+
+// fakeDocker は、Docker Engine API の代わりに決まった一覧を返す。
+func fakeDocker(c *payload.Containers, err error) func(context.Context, string) (*payload.Containers, error) {
+	return func(context.Context, string) (*payload.Containers, error) { return c, err }
+}
+
+func sampleContainers() *payload.Containers {
+	proj, svc := "app", "web"
+	started := "2026-12-16T21:04:11.123456789Z"
+	return &payload.Containers{Runtime: "docker", Supported: true, Items: []payload.Container{
+		{Name: "app-web-1", ComposeProject: &proj, ComposeService: &svc, Image: "ghcr.io/example/app:1.4", ImageID: "sha256:aa", RepoDigests: []string{"ghcr.io/example/app@sha256:bb"}, State: "running", StartedAt: &started},
+		{Name: "solo", Image: "busybox", ImageID: "sha256:cc", RepoDigests: []string{}, State: "created"},
+	}}
+}
+
+func readFixture(t *testing.T, name string) map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(fixtures, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return decode(t, b).(map[string]any)
+}
+
+func marshalValid(t *testing.T, p payload.Payload) map[string]any {
+	t.Helper()
+	if err := payload.Validate(&p); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return decode(t, b).(map[string]any)
+}
+
 // エージェントが作る JSON が、Worker と共有する fixture と同じ形であること。
 func TestPayloadMatchesFixtures(t *testing.T) {
 	cases := []struct{ runtime, fixture string }{
-		{"docker", "host-only.json"}, // docker の一覧は手順 5。それまでは containers を省略する
 		{"podman", "podman-unsupported.json"},
 		{"none", "runtime-none.json"},
 	}
 	for _, c := range cases {
 		t.Run(c.runtime, func(t *testing.T) {
-			p := build(config.Config{ContainerRuntime: c.runtime}, sampleResult(), payload.PackagesField{}, time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC))
-			if err := payload.Validate(&p); err != nil {
-				t.Fatal(err)
+			ct, errs := collectContainers(context.Background(), config.Config{ContainerRuntime: c.runtime}, fakeDocker(nil, errors.New("呼ばれない")))
+			if errs != nil {
+				t.Fatal(errs)
 			}
-			got, err := json.Marshal(p)
-			if err != nil {
-				t.Fatal(err)
-			}
-			want, err := os.ReadFile(filepath.Join(fixtures, c.fixture))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if g, w := shape(decode(t, got)), shape(decode(t, want)); g != w {
+			got := marshalValid(t, build(sampleResult(), payload.PackagesField{}, ct, testNow))
+			if g, w := shape(got), shape(readFixture(t, c.fixture)); g != w {
 				t.Errorf("形が違う\n got: %s\nwant: %s", g, w)
+			}
+		})
+	}
+	t.Run("両方を省略", func(t *testing.T) {
+		got := marshalValid(t, build(sampleResult(), payload.PackagesField{}, payload.ContainersField{}, testNow))
+		if g, w := shape(got), shape(readFixture(t, "host-only.json")); g != w {
+			t.Errorf("形が違う\n got: %s\nwant: %s", g, w)
+		}
+	})
+}
+
+// docker の一覧と取得失敗が、fixture の containers と同じ形で出ること。
+func TestContainersMatchFixtures(t *testing.T) {
+	cases := []struct {
+		name    string
+		docker  func(context.Context, string) (*payload.Containers, error)
+		fixture string
+	}{
+		{"一覧", fakeDocker(sampleContainers(), nil), "full.json"},
+		{"取得失敗", fakeDocker(nil, errors.New("permission denied")), "failures.json"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ct, errs := collectContainers(context.Background(), config.Config{ContainerRuntime: "docker"}, c.docker)
+			r := sampleResult()
+			r.Errors = errs
+			g := marshalValid(t, build(r, payload.PackagesField{}, ct, testNow))
+			w := readFixture(t, c.fixture)
+			gv, gok := g["containers"]
+			wv, wok := w["containers"]
+			if gok != wok || shape(gv) != shape(wv) {
+				t.Errorf("containers の形が違う\n got: %v %s\nwant: %v %s", gok, shape(gv), wok, shape(wv))
 			}
 		})
 	}
 }
 
+func TestCollectContainersSocket(t *testing.T) {
+	var got string
+	rec := func(_ context.Context, socket string) (*payload.Containers, error) {
+		got = socket
+		return sampleContainers(), nil
+	}
+	if _, _ = collectContainers(context.Background(), config.Config{ContainerRuntime: "docker"}, rec); got != collect.DefaultDockerSocket {
+		t.Errorf("既定の socket = %q", got)
+	}
+	if _, _ = collectContainers(context.Background(), config.Config{ContainerRuntime: "docker", DockerSocket: "/run/x.sock"}, rec); got != "/run/x.sock" {
+		t.Errorf("設定の socket = %q", got)
+	}
+}
+
+func TestCollectContainersFailureSendsNullWithReason(t *testing.T) {
+	f, errs := collectContainers(context.Background(), config.Config{ContainerRuntime: "docker"}, fakeDocker(nil, errors.New("dial unix: permission denied")))
+	if !f.Present || f.Value != nil {
+		t.Errorf("取得失敗なら null: %+v", f)
+	}
+	if len(errs) != 1 || errs[0].Source != "docker" || !strings.Contains(errs[0].Message, "permission denied") {
+		t.Errorf("errors = %+v", errs)
+	}
+}
+
 // fixture 自体が、エージェントの制限(Worker と同じ値)に収まっていること。
 func TestFixturesPassAgentValidation(t *testing.T) {
-	for _, name := range []string{"host-only.json", "podman-unsupported.json", "runtime-none.json", "failures.json", "full.json"} {
+	for _, name := range []string{"host-only.json", "podman-unsupported.json", "runtime-none.json", "failures.json", "full.json", "containers-edge.json"} {
 		t.Run(name, func(t *testing.T) {
 			b, err := os.ReadFile(filepath.Join(fixtures, name))
 			if err != nil {
@@ -119,7 +205,7 @@ func TestFixturesPassAgentValidation(t *testing.T) {
 
 func TestBuildCollectedAtIsUTC(t *testing.T) {
 	jst := time.FixedZone("JST", 9*60*60)
-	p := build(config.Config{ContainerRuntime: "none"}, sampleResult(), payload.PackagesField{}, time.Date(2026, 12, 17, 12, 0, 0, 0, jst))
+	p := build(sampleResult(), payload.PackagesField{}, payload.ContainersField{}, time.Date(2026, 12, 17, 12, 0, 0, 0, jst))
 	if p.CollectedAt != "2026-12-17T03:00:00Z" {
 		t.Errorf("collected_at = %q", p.CollectedAt)
 	}
@@ -144,7 +230,7 @@ func TestPackagesMatchFixtures(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			p := build(config.Config{ContainerRuntime: "docker"}, sampleResult(), c.field, time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC))
+			p := build(sampleResult(), c.field, payload.ContainersField{}, testNow)
 			if err := payload.Validate(&p); err != nil {
 				t.Fatal(err)
 			}

@@ -21,6 +21,19 @@ func valid() Payload {
 	}
 }
 
+func setContainers(p *Payload, c *Containers) {
+	p.Containers = ContainersField{Present: true, Value: c}
+}
+
+func dockerWith(items []Container) *Containers {
+	return &Containers{Runtime: "docker", Supported: true, Items: items}
+}
+
+func okContainer() Container {
+	started := "2026-12-16T21:04:11.123456789Z"
+	return Container{Name: "c", Image: "busybox", ImageID: "sha256:aa", RepoDigests: []string{}, State: "running", StartedAt: &started}
+}
+
 func TestValidateAcceptsValid(t *testing.T) {
 	p := valid()
 	if err := Validate(&p); err != nil {
@@ -30,19 +43,56 @@ func TestValidateAcceptsValid(t *testing.T) {
 
 func TestValidateRejects(t *testing.T) {
 	cases := map[string]func(p *Payload){
-		"schema_version":     func(p *Payload) { p.SchemaVersion = 2 },
-		"collected_at":       func(p *Payload) { p.CollectedAt = "2026/12/17" },
-		"hostname が長い":       func(p *Payload) { p.Host.Hostname = strings.Repeat("h", MaxHostname+1) },
-		"cpu が NaN":          func(p *Payload) { p.Resources.CPUPercent = math.NaN() },
-		"cpu が 100 超":        func(p *Payload) { p.Resources.CPUPercent = 100.5 },
-		"load が負":            func(p *Payload) { p.Resources.Load[1] = -1 },
-		"バイトが大きすぎる":          func(p *Payload) { p.Resources.MemTotalBytes = MaxSafeInteger + 1 },
-		"disks が多すぎる":        func(p *Payload) { p.Resources.Disks = make([]Disk, MaxDisks+1) },
-		"disks が nil":        func(p *Payload) { p.Resources.Disks = nil },
-		"errors が多すぎる":       func(p *Payload) { p.Errors = make([]CollectError, MaxErrors+1) },
-		"podman で supported": func(p *Payload) { p.Containers = &Containers{Runtime: "podman", Supported: true, Items: []any{}} },
-		"未知の runtime":        func(p *Payload) { p.Containers = &Containers{Runtime: "lxc", Items: []any{}} },
-		"items が nil":        func(p *Payload) { p.Containers = &Containers{Runtime: "none", Items: nil} },
+		"schema_version": func(p *Payload) { p.SchemaVersion = 2 },
+		"collected_at":   func(p *Payload) { p.CollectedAt = "2026/12/17" },
+		"hostname が長い":   func(p *Payload) { p.Host.Hostname = strings.Repeat("h", MaxHostname+1) },
+		"cpu が NaN":      func(p *Payload) { p.Resources.CPUPercent = math.NaN() },
+		"cpu が 100 超":    func(p *Payload) { p.Resources.CPUPercent = 100.5 },
+		"load が負":        func(p *Payload) { p.Resources.Load[1] = -1 },
+		"バイトが大きすぎる":      func(p *Payload) { p.Resources.MemTotalBytes = MaxSafeInteger + 1 },
+		"disks が多すぎる":    func(p *Payload) { p.Resources.Disks = make([]Disk, MaxDisks+1) },
+		"disks が nil":    func(p *Payload) { p.Resources.Disks = nil },
+		"errors が多すぎる":   func(p *Payload) { p.Errors = make([]CollectError, MaxErrors+1) },
+		"podman で supported": func(p *Payload) {
+			setContainers(p, &Containers{Runtime: "podman", Supported: true, Items: []Container{}})
+		},
+		"podman で items":       func(p *Payload) { setContainers(p, &Containers{Runtime: "podman", Items: []Container{okContainer()}}) },
+		"docker で unsupported": func(p *Payload) { setContainers(p, &Containers{Runtime: "docker", Items: []Container{}}) },
+		"未知の runtime":          func(p *Payload) { setContainers(p, &Containers{Runtime: "lxc", Items: []Container{}}) },
+		"items が nil":          func(p *Payload) { setContainers(p, &Containers{Runtime: "none", Items: nil}) },
+		"items が多すぎる": func(p *Payload) {
+			setContainers(p, dockerWith(make([]Container, MaxContainerItems+1)))
+			for i := range p.Containers.Value.Items {
+				p.Containers.Value.Items[i] = okContainer()
+			}
+		},
+		"image が長い": func(p *Payload) {
+			c := okContainer()
+			c.Image = strings.Repeat("i", MaxString+1)
+			setContainers(p, dockerWith([]Container{c}))
+		},
+		"compose_project が長い": func(p *Payload) {
+			c := okContainer()
+			long := strings.Repeat("p", MaxString+1)
+			c.ComposeProject = &long
+			setContainers(p, dockerWith([]Container{c}))
+		},
+		"repo_digests が nil": func(p *Payload) {
+			c := okContainer()
+			c.RepoDigests = nil
+			setContainers(p, dockerWith([]Container{c}))
+		},
+		"repo_digests が多すぎる": func(p *Payload) {
+			c := okContainer()
+			c.RepoDigests = make([]string, MaxRepoDigests+1)
+			setContainers(p, dockerWith([]Container{c}))
+		},
+		"started_at が時刻でない": func(p *Payload) {
+			c := okContainer()
+			bad := "yesterday"
+			c.StartedAt = &bad
+			setContainers(p, dockerWith([]Container{c}))
+		},
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {

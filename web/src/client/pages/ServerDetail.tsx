@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router";
 import type { ServerDetailResponse } from "../../shared/api";
 import { ApiError, getJson } from "../api";
 import { ErrorFlag, Meter, RebootFlag, StatusBadge } from "../components";
+import { ContainersSection } from "../containers";
 import { bytes, dateTime, duration, ratio, relativeTime } from "../format";
 import { PackagesSection } from "../packages";
 import { QueryState } from "../QueryState";
@@ -160,12 +161,7 @@ function Detail({ data }: { data: ServerDetailResponse }) {
 
 					<PackagesSection packages={s.packages} errors={s.errors} />
 
-					<section>
-						<h2>コンテナ</h2>
-						<p className="muted">
-							まだ表示しません(コンテナの取り込みと合わせて追加します)。
-						</p>
-					</section>
+					<ContainersSection containers={s.containers} errors={s.errors} />
 				</>
 			)}
 		</article>

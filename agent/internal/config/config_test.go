@@ -31,6 +31,13 @@ func TestLoadGood(t *testing.T) {
 	}
 }
 
+func TestLoadDockerSocket(t *testing.T) {
+	c, err := Load(write(t, strings.Replace(good, `"docker",`, `"docker","docker_socket":"/run/docker.sock",`, 1), 0o600), true)
+	if err != nil || c.DockerSocket != "/run/docker.sock" {
+		t.Errorf("c = %+v, err = %v", c, err)
+	}
+}
+
 func TestLoadRejects(t *testing.T) {
 	cases := []struct {
 		name, body string
@@ -45,6 +52,7 @@ func TestLoadRejects(t *testing.T) {
 		{"runtime が無い", `{"endpoint":"https://x/api/ingest","client_id":"a","client_secret":"b","package_manager":"none"}`, 0o600, "container_runtime"},
 		{"package_manager が無い", strings.Replace(good, `,"package_manager":"apt"`, "", 1), 0o600, "package_manager"},
 		{"package_manager が未知", strings.Replace(good, `"apt"`, `"yum"`, 1), 0o600, "package_manager"},
+		{"docker_socket が相対パス", strings.Replace(good, `"docker",`, `"docker","docker_socket":"run/docker.sock",`, 1), 0o600, "docker_socket"},
 		{"知らない項目", strings.Replace(good, `{`, `{"typo":1,`, 1), 0o600, "typo"},
 	}
 	for _, c := range cases {
