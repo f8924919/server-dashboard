@@ -58,6 +58,16 @@ export const snapshots = sqliteTable("snapshots", {
 	packages: text("packages"),
 	/** packages を保存した受信の時刻。 */
 	packagesOkAt: text("packages_ok_at"),
+	/** コンテナの状態。意味は packagesState と同じ。 */
+	containersState: text("containers_state", {
+		enum: ["ok", "failed", "not_collected"],
+	})
+		.notNull()
+		.default("not_collected"),
+	/** JSON: { runtime, supported, items[] }。最後に集められた値。 */
+	containers: text("containers"),
+	/** containers を保存した受信の時刻。 */
+	containersOkAt: text("containers_ok_at"),
 });
 
 /** 受信ごとのリソースの値。7 日で消す。 */

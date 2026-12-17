@@ -51,3 +51,16 @@ UPDATE snapshots SET packages_state = 'failed', packages_ok_at = strftime('%Y-%m
     'upgradable', json('[{"name":"kernel-uek.x86_64","current":"5.15.0-302.167.6.el9uek","candidate":"5.15.0-305.176.4.el9uek","security":true}]')),
   errors = '[{"source":"reboot","message":"needs-restarting の結果を判定できない(終了コード 1): Error: Cache-only enabled"},{"source":"dnf","message":"dnf check-update が 60 秒で終わらなかった"}]'
   WHERE server_id = 'dev-vps';
+
+-- コンテナ: ubuntu と vps は docker、alma は Podman(未対応)。
+UPDATE snapshots SET containers_state = 'ok', containers_ok_at = received_at,
+  containers = json('{"runtime":"docker","supported":true,"items":[
+    {"name":"app-web-1","compose_project":"app","compose_service":"web","image":"ghcr.io/example/app:1.4","image_id":"sha256:aaaa","repo_digests":["ghcr.io/example/app@sha256:bbbb"],"state":"running","started_at":"2026-12-10T08:00:00.123456789Z"},
+    {"name":"app-db-1","compose_project":"app","compose_service":"db","image":"postgres:16","image_id":"sha256:cccc","repo_digests":["postgres@sha256:dddd"],"state":"running","started_at":"2026-12-10T08:00:00Z"},
+    {"name":"media-jellyfin-1","compose_project":"media","compose_service":"jellyfin","image":"lscr.io/linuxserver/jellyfin","image_id":"sha256:eeee","repo_digests":["lscr.io/linuxserver/jellyfin@sha256:ffff"],"state":"exited","started_at":"2026-12-01T00:00:00Z"},
+    {"name":"scratch","compose_project":null,"compose_service":null,"image":"mytool","image_id":"sha256:1111","repo_digests":[],"state":"created","started_at":null}
+  ]}')
+  WHERE server_id IN ('dev-ubuntu', 'dev-vps');
+UPDATE snapshots SET containers_state = 'ok', containers_ok_at = received_at,
+  containers = json('{"runtime":"podman","supported":false,"items":[]}')
+  WHERE server_id = 'dev-alma';

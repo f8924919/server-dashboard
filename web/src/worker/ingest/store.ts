@@ -17,35 +17,23 @@ function diskUsedMaxRatio(
 	return max;
 }
 
+type SectionState = "ok" | "failed" | "not_collected";
+
 /**
- * payload の packages を、snapshots の列にする。
- * - オブジェクト: ok。一覧を保存する。
- * - null(取得失敗): failed。一覧は NULL(既存の行では、呼び出し側が上書きしない)。
- * - 省略(未収集): not_collected。前回の一覧も消す(古い値を今の状態に見せない)。
+ * payload の packages や containers(省略、null、オブジェクトの 3 通り)を、列の値にする。
+ * - オブジェクト: ok。値を保存する。
+ * - null(取得失敗): failed。値は NULL(既存の行では、呼び出し側が上書きしない)。
+ * - 省略(未収集): not_collected。前回の値も消す(古い値を今の状態に見せない)。
  */
-export function packagesColumns(
-	packages: IngestV1["packages"],
+export function sectionColumns(
+	value: unknown,
 	received: string,
-): {
-	packagesState: "ok" | "failed" | "not_collected";
-	packages: string | null;
-	packagesOkAt: string | null;
-} {
-	if (packages === undefined) {
-		return {
-			packagesState: "not_collected",
-			packages: null,
-			packagesOkAt: null,
-		};
+): { state: SectionState; json: string | null; okAt: string | null } {
+	if (value === undefined) {
+		return { state: "not_collected", json: null, okAt: null };
 	}
-	if (packages === null) {
-		return { packagesState: "failed", packages: null, packagesOkAt: null };
-	}
-	return {
-		packagesState: "ok",
-		packages: JSON.stringify(packages),
-		packagesOkAt: received,
-	};
+	if (value === null) return { state: "failed", json: null, okAt: null };
+	return { state: "ok", json: JSON.stringify(value), okAt: received };
 }
 
 /** 記録先の serverId は、認証で決まった行のものだけを渡す(payload からは決めない)。 */
@@ -78,17 +66,35 @@ export async function storeIngest(
 		memUsedBytes: resources.mem_used_bytes,
 		disks: JSON.stringify(resources.disks),
 		errors: JSON.stringify(payload.errors ?? []),
-		...packagesColumns(payload.packages, received),
 	};
-	const { serverId: _key, packages, packagesOkAt, ...rest } = row;
-	// 取得失敗のときは、前回の一覧とその時刻を残す(docs/spec/ingest-api.md)。
-	const update =
-		payload.packages === null ? rest : { ...rest, packages, packagesOkAt };
+	const pk = sectionColumns(payload.packages, received);
+	const ct = sectionColumns(payload.containers, received);
+	const values = {
+		...row,
+		packagesState: pk.state,
+		packages: pk.json,
+		packagesOkAt: pk.okAt,
+		containersState: ct.state,
+		containers: ct.json,
+		containersOkAt: ct.okAt,
+	};
+	// 取得失敗のときは、前回の値とその時刻を残す(docs/spec/ingest-api.md)。
+	const { serverId: _key, ...update } = {
+		...row,
+		packagesState: pk.state,
+		containersState: ct.state,
+		...(pk.state === "failed"
+			? {}
+			: { packages: pk.json, packagesOkAt: pk.okAt }),
+		...(ct.state === "failed"
+			? {}
+			: { containers: ct.json, containersOkAt: ct.okAt }),
+	};
 
 	await db.batch([
 		db
 			.insert(snapshots)
-			.values(row)
+			.values(values)
 			.onConflictDoUpdate({ target: snapshots.serverId, set: update }),
 		db.insert(metrics).values({
 			serverId,

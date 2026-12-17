@@ -41,6 +41,37 @@ export type PackagesDetail = {
 	data: (PackagesData & { upgradable: PackageUpdate[] }) | null;
 };
 
+export type ContainerItem = {
+	name: string;
+	compose_project: string | null;
+	compose_service: string | null;
+	image: string;
+	image_id: string;
+	repo_digests: string[];
+	state: string;
+	started_at: string | null;
+};
+
+export type ContainersData = {
+	runtime: "docker" | "podman" | "none";
+	/** podman と none は false(画面は「未対応」「コンテナなし」)。 */
+	supported: boolean;
+	/** この値を受け取った時刻。failed のときは前回の時刻。 */
+	received_at: string;
+	count: number;
+	running: number;
+};
+
+export type ContainersSummary = {
+	state: PackagesState;
+	data: ContainersData | null;
+};
+
+export type ContainersDetail = {
+	state: PackagesState;
+	data: (ContainersData & { items: ContainerItem[] }) | null;
+};
+
 export type SnapshotSummary = {
 	/** Worker が受け取った時刻。最終受信と Stale の判定に使う。 */
 	received_at: string;
@@ -61,6 +92,7 @@ export type SnapshotSummary = {
 	disk_used_max_ratio: number | null;
 	error_count: number;
 	packages: PackagesSummary;
+	containers: ContainersSummary;
 };
 
 export type ServerSummary = {
@@ -81,10 +113,11 @@ export type ServerDetailResponse = {
 	stale_after_sec: number;
 	server: ServerSummary & {
 		snapshot:
-			| (Omit<SnapshotSummary, "packages"> & {
+			| (Omit<SnapshotSummary, "packages" | "containers"> & {
 					disks: DiskUsage[];
 					errors: CollectError[];
 					packages: PackagesDetail;
+					containers: ContainersDetail;
 			  })
 			| null;
 	};

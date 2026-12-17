@@ -2,6 +2,8 @@ import { and, asc, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import type {
 	CollectError,
+	ContainerItem,
+	ContainersDetail,
 	DiskUsage,
 	PackagesDetail,
 	PackageUpdate,
@@ -13,7 +15,10 @@ import type {
 } from "../../shared/api";
 import { servers, snapshots } from "../db/schema";
 import { NEXT_INTERVAL_SEC } from "../ingest/route";
-import { packages as packagesSchema } from "../ingest/schema";
+import {
+	containers as containersSchema,
+	packages as packagesSchema,
+} from "../ingest/schema";
 
 /** 最終受信から送信間隔の 3 倍を超えたら Stale(docs/spec/requirements.md の R2)。 */
 export const STALE_AFTER_SEC = NEXT_INTERVAL_SEC * 3;
@@ -87,6 +92,53 @@ export function comparePackages(a: PackageUpdate, b: PackageUpdate): number {
 	);
 }
 
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** 詳細の並び: Compose のプロジェクト(Compose 外は最後)、サービス、コンテナ名の順。 */
+export function compareContainers(a: ContainerItem, b: ContainerItem): number {
+	if (a.compose_project === null || b.compose_project === null) {
+		if (a.compose_project !== b.compose_project) {
+			return a.compose_project === null ? 1 : -1;
+		}
+	} else if (a.compose_project !== b.compose_project) {
+		return byText(a.compose_project, b.compose_project);
+	}
+	return (
+		byText(a.compose_service ?? "", b.compose_service ?? "") ||
+		byText(a.name, b.name)
+	);
+}
+
+/** 保存したコンテナの JSON を読む。壊れていれば failed として扱う(readPackages と同じ)。 */
+export function readContainers(row: SnapshotRow): ContainersDetail {
+	if (row.containersState === "not_collected") {
+		return { state: "not_collected", data: null };
+	}
+	if (row.containers === null || row.containersOkAt === null) {
+		return { state: "failed", data: null };
+	}
+	let parsed: ReturnType<typeof containersSchema.safeParse>;
+	try {
+		parsed = containersSchema.safeParse(JSON.parse(row.containers));
+	} catch {
+		return { state: "failed", data: null };
+	}
+	if (!parsed.success) return { state: "failed", data: null };
+	const c = parsed.data;
+	const items = [...c.items].sort(compareContainers);
+	return {
+		state: row.containersState === "ok" ? "ok" : "failed",
+		data: {
+			runtime: c.runtime,
+			supported: c.supported,
+			received_at: row.containersOkAt,
+			count: items.length,
+			running: items.filter((i) => i.state === "running").length,
+			items,
+		},
+	};
+}
+
 /**
  * 保存した JSON を読む。書くときに検証済みだが、読むときにも形を確かめる。
  * 壊れていれば failed として扱い、API 全体を失敗させない。
@@ -124,7 +176,8 @@ function toSnapshot(row: SnapshotRow) {
 	const disks = parseArray<DiskUsage>(row.disks);
 	const errors = parseArray<CollectError>(row.errors);
 	const packages = readPackages(row);
-	const summary: Omit<SnapshotSummary, "packages"> = {
+	const containers = readContainers(row);
+	const summary: Omit<SnapshotSummary, "packages" | "containers"> = {
 		received_at: row.receivedAt,
 		collected_at: row.collectedAt,
 		agent_version: row.agentVersion,
@@ -151,9 +204,23 @@ function toSnapshot(row: SnapshotRow) {
 			security_count: packages.data.security_count,
 		},
 	};
+	const containersSummary: SnapshotSummary["containers"] = {
+		state: containers.state,
+		data: containers.data && {
+			runtime: containers.data.runtime,
+			supported: containers.data.supported,
+			received_at: containers.data.received_at,
+			count: containers.data.count,
+			running: containers.data.running,
+		},
+	};
 	return {
-		summary: { ...summary, packages: packagesSummary },
-		detail: { ...summary, disks, errors, packages },
+		summary: {
+			...summary,
+			packages: packagesSummary,
+			containers: containersSummary,
+		},
+		detail: { ...summary, disks, errors, packages, containers },
 	};
 }
 

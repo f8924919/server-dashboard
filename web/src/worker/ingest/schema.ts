@@ -64,7 +64,7 @@ const container = z.object({
 	started_at: timestamp.nullable(),
 });
 
-const containers = z.discriminatedUnion("runtime", [
+export const containers = z.discriminatedUnion("runtime", [
 	z.object({
 		runtime: z.literal("docker"),
 		supported: z.literal(true),

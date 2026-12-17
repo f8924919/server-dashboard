@@ -5,6 +5,7 @@ import {
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
+import containersEdge from "../../fixtures/ingest/v1/containers-edge.json";
 import failures from "../../fixtures/ingest/v1/failures.json";
 import full from "../../fixtures/ingest/v1/full.json";
 import hostOnly from "../../fixtures/ingest/v1/host-only.json";
@@ -65,6 +66,10 @@ describe("受け付ける(fixtures)", () => {
 		["failures(packages と containers が null)", failures],
 		["podman-unsupported", podman],
 		["runtime-none", runtimeNone],
+		[
+			"containers-edge(sha256 の image、ナノ秒の時刻、started_at null)",
+			containersEdge,
+		],
 	])("%s は 200 で、応答の形が仕様どおり", async (_name, fixture) => {
 		const res = await post(json(fixture));
 		expect(res.status).toBe(200);
