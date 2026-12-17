@@ -72,4 +72,4 @@ echo '{"container_runtime":"none"}' > /tmp/agent.json
 ## 注意
 
 - NFS、CIFS、FUSE などのネットワークのファイルシステムは、容量を読みません(相手が止まったときに固まらないため)。
-- 再起動が必要かは、Ubuntu では `/var/run/reboot-required`、dnf の系統では `needs-restarting -r` で判定します。判定できなければ「不明」(`null`)として送ります。
+- 再起動が必要かは、Ubuntu では `/var/run/reboot-required`、dnf の系統では `needs-restarting -r`(無ければ `dnf needs-restarting -r`)を、`LC_ALL=C` で実行して判定します。判定できなければ「不明」(`null`)として送ります。

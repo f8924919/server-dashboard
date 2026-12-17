@@ -63,9 +63,24 @@ func statfs(path string) (uint64, uint64, error) {
 	return total, used, nil
 }
 
+// cLocaleEnv は、今の環境からロケールの変数を除き、C ロケールに固定した環境を返す。
+// 文言で判定するコマンド(needs-restarting)の出力を、サーバーの言語設定によらず英語にするため。
+func cLocaleEnv() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		if k == "LANG" || k == "LANGUAGE" || strings.HasPrefix(k, "LC_") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env, "LC_ALL=C", "LANG=C")
+}
+
 func run(ctx context.Context, name string, args ...string) (string, int, error) {
 	var out bytes.Buffer
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = cLocaleEnv()
 	cmd.Stdout = &out
 	err := cmd.Run()
 	var exitErr *exec.ExitError
@@ -216,7 +231,11 @@ func rebootRequired(ctx context.Context, sys System, osr osRelease) (*bool, erro
 	case familyRHEL:
 		ctx, cancel := context.WithTimeout(ctx, needsRestartingTimeout)
 		defer cancel()
+		// 単体の needs-restarting(dnf-utils)が無ければ、dnf のプラグイン版(dnf-plugins-core)を使う。
 		out, code, err := sys.Run(ctx, "needs-restarting", "-r")
+		if errors.Is(err, exec.ErrNotFound) {
+			out, code, err = sys.Run(ctx, "dnf", "needs-restarting", "-r")
+		}
 		if err != nil {
 			return nil, fmt.Errorf("needs-restarting を実行できない: %w", err)
 		}

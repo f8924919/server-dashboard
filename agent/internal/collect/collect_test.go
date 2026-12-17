@@ -3,9 +3,11 @@ package collect
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -68,7 +70,7 @@ func fakeSystem(t *testing.T, name string) (System, *[]string) {
 func withNeedsRestarting(sys System, out string, code int, err error) System {
 	sys.Run = func(_ context.Context, name string, args ...string) (string, int, error) {
 		if name != "needs-restarting" || strings.Join(args, " ") != "-r" {
-			return "", -1, errors.New("unexpected command")
+			return "", -1, errors.New("unexpected command: " + name)
 		}
 		return out, code, err
 	}
@@ -246,4 +248,80 @@ func deref(b *bool) any {
 		return nil
 	}
 	return *b
+}
+
+// 実機(AlmaLinux 9)の出力。単体の needs-restarting(dnf-utils)が無く、dnf のプラグイン版だけがある。
+const outNotNeededJa = "起動以降にアップデートされたコアライブラリーまたはサービスはありません。\n再起動な必要ありません。\n"
+
+func TestNeedsRestartingFallsBackToDnfPlugin(t *testing.T) {
+	sys, _ := fakeSystem(t, "alma")
+	var calls []string
+	sys.Run = func(_ context.Context, name string, args ...string) (string, int, error) {
+		calls = append(calls, name+" "+strings.Join(args, " "))
+		switch name + " " + strings.Join(args, " ") {
+		case "dnf needs-restarting -r":
+			return outNotNeeded, 0, nil
+		default:
+			return "", -1, fmt.Errorf("exec: %q: %w", name, exec.ErrNotFound)
+		}
+	}
+	r, err := Collect(context.Background(), sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Host.RebootRequired == nil || *r.Host.RebootRequired {
+		t.Fatalf("reboot_required = %v, want false(calls = %v)", deref(r.Host.RebootRequired), calls)
+	}
+	if len(r.Errors) != 0 {
+		t.Errorf("errors = %+v", r.Errors)
+	}
+}
+
+func TestNeedsRestartingOtherErrorDoesNotFallBack(t *testing.T) {
+	sys, _ := fakeSystem(t, "alma")
+	var calls int
+	sys.Run = func(context.Context, string, ...string) (string, int, error) {
+		calls++
+		return "", -1, errors.New("permission denied")
+	}
+	r, err := Collect(context.Background(), sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Host.RebootRequired != nil || calls != 1 {
+		t.Errorf("reboot_required = %v, calls = %d", deref(r.Host.RebootRequired), calls)
+	}
+}
+
+func TestNeedsRestartingLocalizedOutputIsUnknown(t *testing.T) {
+	sys, _ := fakeSystem(t, "alma")
+	sys = withNeedsRestarting(sys, outNotNeededJa, 0, nil)
+	r, err := Collect(context.Background(), sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Host.RebootRequired != nil {
+		t.Errorf("英語以外の文言は判定しない: %v", deref(r.Host.RebootRequired))
+	}
+}
+
+// 本番の run は、文言を英語に固定するため LC_ALL=C と LANG=C で実行する。
+func TestRunForcesCLocale(t *testing.T) {
+	t.Setenv("LANG", "ja_JP.UTF-8")
+	t.Setenv("LC_ALL", "ja_JP.UTF-8")
+	t.Setenv("LC_MESSAGES", "ja_JP.UTF-8")
+	out, code, err := run(context.Background(), "sh", "-c", `printf '%s|%s|%s' "$LC_ALL" "$LANG" "$LC_MESSAGES"`)
+	if err != nil || code != 0 {
+		t.Fatalf("code = %d, err = %v", code, err)
+	}
+	if out != "C|C|" {
+		t.Errorf("env = %q, want C|C|", out)
+	}
+}
+
+func TestRunReportsNotFound(t *testing.T) {
+	_, _, err := run(context.Background(), "server-agent-no-such-command")
+	if !errors.Is(err, exec.ErrNotFound) {
+		t.Errorf("err = %v, want exec.ErrNotFound", err)
+	}
 }
