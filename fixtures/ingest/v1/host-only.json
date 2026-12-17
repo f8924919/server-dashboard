@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "agent_version": "0.1.0",
+  "collected_at": "2026-12-17T03:00:00Z",
+  "host": {
+    "hostname": "example-host",
+    "os": "AlmaLinux 9.5 (Teal Serval)",
+    "kernel": "5.14.0-503.11.1.el9_5.x86_64",
+    "arch": "amd64",
+    "uptime_sec": 259200,
+    "reboot_required": false
+  },
+  "resources": {
+    "cpu_percent": 7.5,
+    "load": [
+      0.12,
+      0.2,
+      0.18
+    ],
+    "mem_total_bytes": 16777216000,
+    "mem_used_bytes": 4294967296,
+    "disks": [
+      {
+        "mount": "/",
+        "total_bytes": 53687091200,
+        "used_bytes": 10737418240
+      },
+      {
+        "mount": "/boot",
+        "total_bytes": 1063256064,
+        "used_bytes": 314572800
+      }
+    ]
+  }
+}

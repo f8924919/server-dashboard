@@ -1,0 +1,10 @@
+22 1 253:0 / / rw,relatime shared:1 - xfs /dev/mapper/almalinux-root rw,attr2
+23 22 8:1 / /boot rw,relatime shared:2 - xfs /dev/sda1 rw,attr2
+24 22 0:21 / /dev/shm rw,nosuid,nodev shared:3 - tmpfs tmpfs rw
+25 22 0:45 / /home rw,relatime shared:4 - autofs systemd-1 rw,fd=37
+26 25 0:52 / /home/user1 rw,relatime shared:5 - nfs4 fileserver:/export/home/user1 rw,vers=4.2
+27 22 253:0 /srv /mnt/srv-bind rw,relatime shared:1 - xfs /dev/mapper/almalinux-root rw,attr2
+28 22 0:60 / /var/lib/containers/storage/overlay rw - overlay overlay rw
+29 22 8:2 / /data\040disk rw,relatime shared:6 - ext4 /dev/sda2 rw
+30 22 0:61 / /mnt/smb rw - cifs //nas/share rw
+31 22 0:62 / /mnt/fuse rw - fuse.sshfs host:/ rw

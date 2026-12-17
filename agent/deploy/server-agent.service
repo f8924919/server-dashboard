@@ -1,0 +1,31 @@
+[Unit]
+Description=server-dashboard agent (collect and send once)
+Documentation=https://github.com/f8924919/server-dashboard/blob/main/agent/README.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=server-agent
+Group=server-agent
+ExecStart=/usr/local/bin/server-agent -config /etc/server-agent/config.json
+TimeoutStartSec=2min
+
+# エージェントは読むだけ。書き込みと権限の昇格を禁じる。
+NoNewPrivileges=yes
+ProtectSystem=strict
+# yes にすると /home に別のマウントが重なり、ローカルの /home の大きさを誤って送る(docs/arch.md)。
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

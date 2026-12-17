@@ -1,0 +1,64 @@
+// Package config は、エージェントの設定ファイル(JSON)を読む。
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+)
+
+// Config は、/etc/server-agent/config.json の中身。
+type Config struct {
+	// Endpoint は、取り込み API の URL(https のみ)。例: https://dash.example.com/api/ingest
+	Endpoint string `json:"endpoint"`
+	// ClientID と ClientSecret は、このサーバーの Access の Service Token。
+	ClientID     string `json:"client_id"`
+	ClientSecret string `json:"client_secret"`
+	// ContainerRuntime は docker、podman、none のどれか。自動では判定しない。
+	ContainerRuntime string `json:"container_runtime"`
+}
+
+// Load は、設定を読む。send が true なら、送信に要る項目と、ファイルの権限も確かめる。
+func Load(path string, send bool) (Config, error) {
+	var c Config
+	info, err := os.Stat(path)
+	if err != nil {
+		return c, err
+	}
+	// Service Token を含むので、所有者以外が読める権限なら使わない。
+	if send && info.Mode().Perm()&0o077 != 0 {
+		return c, fmt.Errorf("%s の権限が %04o。所有者だけが読めるように 0600 にする", path, info.Mode().Perm())
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return c, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return c, fmt.Errorf("%s を読めない: %w", path, err)
+	}
+	return c, c.validate(send)
+}
+
+func (c Config) validate(send bool) error {
+	var errs []error
+	switch c.ContainerRuntime {
+	case "docker", "podman", "none":
+	default:
+		errs = append(errs, fmt.Errorf("container_runtime は docker、podman、none のどれか(%q)", c.ContainerRuntime))
+	}
+	if send {
+		u, err := url.Parse(c.Endpoint)
+		if err != nil || u.Scheme != "https" || u.Host == "" {
+			errs = append(errs, errors.New("endpoint は https の URL"))
+		}
+		if c.ClientID == "" || c.ClientSecret == "" {
+			errs = append(errs, errors.New("client_id と client_secret が要る"))
+		}
+	}
+	return errors.Join(errs...)
+}

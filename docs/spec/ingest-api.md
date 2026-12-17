@@ -66,13 +66,44 @@ Content-Type: application/json
 }
 ```
 
-- `packages`、`containers` は、取得できなかったとき `null` にして、`errors` に理由を入れる(例: `[{"source": "docker", "message": "permission denied"}]`)。Worker は、前回の値を「取得失敗」として扱い、消さない。
-- `containers.supported` は、エージェントがそのサーバーのコンテナの実行環境に対応しているか。MVP の Podman のサーバーでは `runtime: "podman"`、`supported: false`、`items: []` を送り、画面は「未対応」と表示する(取得の失敗とは区別する)。
+- `host` と `resources` は必須。エージェントは、これらを集められなければ送らずに失敗で終わる(サーバーは Stale に見える)。
+- `packages`、`containers` は、**省略**と **`null`** を区別する。
+  - 省略: そのエージェントが集めない(古い版など)。Worker は前回の値に触れない。
+  - `null`: 集めようとして失敗した。`errors` に理由を入れる(例: `[{"source": "docker", "message": "permission denied"}]`)。Worker は前回の値を消さず、「取得失敗」として扱う。
+- `errors` は省略できる。`{ "source", "message" }` の配列。エージェントが値を上限に収めるために切り詰めたときも、ここに書く。
+- `containers.runtime` は `docker`、`podman`、`none`。エージェントは自動で判定せず、設定の `container_runtime` に従う。
+  - `docker`: `supported: true` で一覧を送る。
+  - `podman`: MVP では `supported: false`、`items: []`。画面は「未対応」と表示する。
+  - `none`: `supported: false`、`items: []`。画面は「コンテナなし」と表示する。
 - `packages.manager` は `apt` か `dnf`。`security` は、apt では取得元が `-security` のリポジトリか、dnf では `dnf updateinfo` でセキュリティの更新に挙がっているかで決める。判定できなければ `null`。
-- `reboot_required` は、Ubuntu では `/var/run/reboot-required` の有無、dnf の系統では `needs-restarting -r` の結果。判定できなければ `null`。
+- `reboot_required` は、Ubuntu では `/var/run/reboot-required` の有無、dnf の系統では `needs-restarting -r` の結果。`needs-restarting` はエラーのときも終了コード 1 を返すので、終了コードと標準出力の文言(「Reboot is required」/「Reboot should not be necessary」)の両方が合うときだけ `true`/`false` にする。それ以外は `null`。
 - `compose_project` と `compose_service` は、コンテナのラベル `com.docker.compose.project` と `com.docker.compose.service` から取る。Compose 以外のコンテナでは `null`。Compose のファイルの場所や環境変数は送らない。
 - 時刻は UTC の RFC 3339。大きさはバイト、時間は秒。
 - 知らない項目は無視する(エージェントが先に新しくなっても受け付けられるように)。
+- `disks` は、ローカルのブロックデバイスのファイルシステムだけ。NFS などのネットワークのファイルシステムは含めない(相手が止まったときに固まらないため)。
+
+## 検証(Worker)
+
+本文は信頼できない入力として扱う。どれかに当たれば、本文全体を受け付けない。
+
+| 条件 | 応答 |
+|---|---|
+| `Content-Type` が `application/json` でない | 415 |
+| 本文が 256 KiB を超える(`Content-Length` と、実際に読んだ大きさの両方で判定) | 413 |
+| JSON として読めない | 400 `invalid_json` |
+| `schema_version` が 1 でない | 400 `unsupported_schema_version` |
+| 下の制限に合わない | 400 `invalid_payload`。誤りの場所を最大 20 件返す |
+
+| 項目 | 制限 |
+|---|---|
+| 文字列 | `agent_version` 64、`hostname` 253、`os`・`kernel` 256、`arch` 32、`mount` 1024、`errors[].source` 32、`errors[].message` 512、そのほか 512 文字まで |
+| 時刻 | RFC 3339 |
+| `cpu_percent` | 0〜100 の有限の数 |
+| `load` | 0 以上の有限の数を 3 つ |
+| バイト、`uptime_sec` | 0 以上の安全な整数(2^53 − 1 まで) |
+| 件数 | `disks` 64、`errors` 20、`upgradable` 2000、`containers.items` 500、`repo_digests` 16 |
+
+エージェントは、送る前に同じ制限に収める(件数は切り詰め、文字列は切り、`errors` に書く)。1 つの項目のために本文全体が拒否され、サーバーが Stale に見え続けることを避けるため。
 
 ## 応答
 
@@ -80,7 +111,8 @@ Content-Type: application/json
 { "accepted": true, "next_interval_sec": 300, "commands": [] }
 ```
 
-- `next_interval_sec`: 次の送信までの間隔。エージェントは、これに従う。
+- 受け付けたら 200。`snapshots`(サーバーごとの最新)と `metrics`(履歴)に保存する。最終受信と Stale の判定には、Worker が受け取った時刻を使う。`collected_at` はサーバーの時計なので、表示だけに使う。
+- `next_interval_sec`: 送信の間隔の目安。MVP のエージェントは systemd の timer で決まった間隔で動くので、この値はログに出すだけで従わない。
 - `commands`: 将来のサーバー操作のための枠。MVP では常に空。エージェントは、MVP の版では中身を読まない。
 
 ## 版の扱い

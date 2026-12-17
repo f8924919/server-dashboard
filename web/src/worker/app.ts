@@ -7,6 +7,7 @@ import {
 	requireUser,
 	roleOf,
 } from "./auth";
+import { handleIngest } from "./ingest/route";
 
 export type AppOptions = { getKey: KeyResolver };
 
@@ -26,10 +27,8 @@ export function createApp({ getKey }: AppOptions) {
 		return c.json({ email: principal.email, role: roleOf(principal) });
 	});
 
-	// 取り込みの本体は次の段階(docs/workflow.md の「進める順」3)。今は認証と、記録先のサーバーの決定まで。
-	api.post("/ingest", requireServer, (c) =>
-		c.json({ error: "not_implemented", server_id: c.get("server").id }, 501),
-	);
+	// 記録先のサーバーは requireServer が認証から決める。
+	api.post("/ingest", requireServer, handleIngest);
 
 	// 子のアプリの notFound は、親の app.all("*") に負けるので、ここで受け止める。
 	api.all("*", (c) => c.json({ error: "not_found" }, 404));

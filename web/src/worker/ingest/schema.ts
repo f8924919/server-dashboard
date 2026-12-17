@@ -1,0 +1,100 @@
+import { z } from "zod";
+
+/** docs/spec/ingest-api.md の「検証(Worker)」の制限。エージェント(Go)も同じ値に収める。 */
+export const LIMITS = {
+	maxBodyBytes: 256 * 1024,
+	maxIssues: 20,
+	disks: 64,
+	errors: 20,
+	upgradable: 2000,
+	containerItems: 500,
+	repoDigests: 16,
+} as const;
+
+const str = (max: number) => z.string().max(max);
+const anyStr = str(512);
+const timestamp = z.iso.datetime({ offset: true }).max(64);
+const bytes = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const nonNegative = z.number().finite().min(0);
+
+const host = z.object({
+	hostname: str(253),
+	os: str(256),
+	kernel: str(256),
+	arch: str(32),
+	uptime_sec: bytes,
+	reboot_required: z.boolean().nullable(),
+});
+
+const disk = z.object({
+	mount: str(1024),
+	total_bytes: bytes,
+	used_bytes: bytes,
+});
+
+const resources = z.object({
+	cpu_percent: z.number().finite().min(0).max(100),
+	load: z.tuple([nonNegative, nonNegative, nonNegative]),
+	mem_total_bytes: bytes,
+	mem_used_bytes: bytes,
+	disks: z.array(disk).max(LIMITS.disks),
+});
+
+const packageUpdate = z.object({
+	name: anyStr,
+	current: anyStr,
+	candidate: anyStr,
+	security: z.boolean().nullable(),
+});
+
+const packages = z.object({
+	manager: z.enum(["apt", "dnf"]),
+	checked_at: timestamp.nullable(),
+	upgradable: z.array(packageUpdate).max(LIMITS.upgradable),
+});
+
+const container = z.object({
+	name: anyStr,
+	compose_project: anyStr.nullable(),
+	compose_service: anyStr.nullable(),
+	image: anyStr,
+	image_id: anyStr,
+	repo_digests: z.array(anyStr).max(LIMITS.repoDigests),
+	state: anyStr,
+	started_at: timestamp.nullable(),
+});
+
+const containers = z.discriminatedUnion("runtime", [
+	z.object({
+		runtime: z.literal("docker"),
+		supported: z.literal(true),
+		items: z.array(container).max(LIMITS.containerItems),
+	}),
+	z.object({
+		runtime: z.literal("podman"),
+		supported: z.literal(false),
+		items: z.array(container).max(0),
+	}),
+	z.object({
+		runtime: z.literal("none"),
+		supported: z.literal(false),
+		items: z.array(container).max(0),
+	}),
+]);
+
+const collectError = z.object({ source: str(32), message: str(512) });
+
+/** schema_version 1。知らない項目は捨てる(z.object の既定)。 */
+export const ingestV1 = z.object({
+	schema_version: z.literal(1),
+	agent_version: str(64),
+	collected_at: timestamp,
+	host,
+	resources,
+	// 省略 = 集めていない、null = 集めようとして失敗した(docs/spec/ingest-api.md)。
+	packages: packages.nullable().optional(),
+	containers: containers.nullable().optional(),
+	errors: z.array(collectError).max(LIMITS.errors).optional(),
+});
+
+export type IngestV1 = z.infer<typeof ingestV1>;
