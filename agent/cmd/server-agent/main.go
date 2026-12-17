@@ -1,16 +1,26 @@
 // Command server-agent は、サーバーの状態を集めて server-dashboard の Worker に送る。
-// 収集と送信は、まだ実装していない(docs/workflow.md の「進める順」の 3)。
+// systemd の timer から 1 回ずつ起動し、集めて送って終わる。
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"log"
 	"os"
+	"time"
 
+	"github.com/f8924919/server-dashboard/agent/internal/collect"
+	"github.com/f8924919/server-dashboard/agent/internal/config"
+	"github.com/f8924919/server-dashboard/agent/internal/payload"
+	"github.com/f8924919/server-dashboard/agent/internal/send"
 	"github.com/f8924919/server-dashboard/agent/internal/version"
 )
 
 func main() {
+	configPath := flag.String("config", "/etc/server-agent/config.json", "設定ファイル")
+	dryRun := flag.Bool("dry-run", false, "集めた JSON を標準出力に出し、送らない")
 	showVersion := flag.Bool("version", false, "版を表示して終わる")
 	flag.Parse()
 
@@ -18,7 +28,61 @@ func main() {
 		fmt.Println(version.String())
 		return
 	}
+	log.SetFlags(0)
+	if err := run(context.Background(), *configPath, *dryRun); err != nil {
+		log.Printf("server-agent: %v", err)
+		os.Exit(1)
+	}
+}
 
-	fmt.Fprintln(os.Stderr, "server-agent: 収集と送信はまだ実装していません")
-	os.Exit(2)
+// build は、設定と集めた値から payload を作る。
+func build(cfg config.Config, r collect.Result, now time.Time) payload.Payload {
+	p := payload.Payload{
+		SchemaVersion: payload.SchemaVersion,
+		AgentVersion:  version.String(),
+		CollectedAt:   now.UTC().Format(time.RFC3339),
+		Host:          r.Host,
+		Resources:     r.Resources,
+		Errors:        r.Errors,
+	}
+	// docker の一覧は手順 5 で集める。それまでは containers を省略する(「集めていない」)。
+	switch cfg.ContainerRuntime {
+	case "podman", "none":
+		p.Containers = &payload.Containers{Runtime: cfg.ContainerRuntime, Supported: false, Items: []any{}}
+	}
+	payload.Sanitize(&p)
+	return p
+}
+
+func run(ctx context.Context, configPath string, dryRun bool) error {
+	cfg, err := config.Load(configPath, !dryRun)
+	if err != nil {
+		return err
+	}
+	r, err := collect.Collect(ctx, collect.Real())
+	if err != nil {
+		return err
+	}
+	p := build(cfg, r, time.Now())
+	if err := payload.Validate(&p); err != nil {
+		return fmt.Errorf("送る前の確認に失敗: %w", err)
+	}
+
+	if dryRun {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(p)
+	}
+
+	body, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	res, err := send.Post(ctx, send.NewClient(), cfg.Endpoint, cfg.ClientID, cfg.ClientSecret, body)
+	if err != nil {
+		return err
+	}
+	// MVP では next_interval_sec に従わない(間隔は systemd の timer で決まる)。
+	log.Printf("server-agent: 送信した(next_interval_sec=%d)", res.NextIntervalSec)
+	return nil
 }

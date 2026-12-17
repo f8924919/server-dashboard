@@ -77,7 +77,9 @@ docs/
 
 ## エージェントの実行
 
-- 実行の形: systemd の service と timer(5 分ごと)。結果の送信が失敗しても、次の回にまた送る(失敗した回の分は溜めない)。
+- 実行の形: systemd の service(1 回集めて送って終わる)と timer(5 分ごと)。結果の送信が失敗しても、次の回にまた送る(失敗した回の分は溜めない)。応答の `next_interval_sec` には従わない(ログに出すだけ)。
+- 送信はリダイレクトに従わない(従うと、独自ヘッダの Service Token が転送先にも送られる)。30x は失敗として扱う。
+- `ProtectHome=read-only` にする。`yes` にすると `/home` に別のマウントが重なり、ローカルの `/home` の大きさを誤って送るため。
 - 実行ユーザー: 専用のローカルのシステムユーザー(例 `server-agent`)。LDAP のユーザーは使わない。Docker のあるサーバーでは、Docker の情報を読むため `docker` グループに入れる。**`docker` グループは実質 root と同じ権限**なので、エージェント自体は読み取りだけを行い、Docker API には一覧と inspect の呼び出しだけを使う。
 - 置き場所: バイナリは `/usr/local/bin`、設定(送信先と Service Token)は `/etc/server-agent/` に置き、権限は 0600 で、専用ユーザーだけが読める。NFS のホームには置かない。
 - パッケージの情報: エージェントはパッケージのメタデータを更新しない(root が要るため)。OS 側の定期更新(Ubuntu の `apt-daily.timer`、dnf の系統の `dnf-makecache.timer`)が作ったキャッシュを読む。`checked_at` にキャッシュの時刻を入れ、古さを画面で分かるようにする。**(dnf をキャッシュだけで、root なしで読めるかは、AlmaLinux で確かめる)**

@@ -25,5 +25,7 @@
 	"secrets": {
 		"required": ["ACCESS_TEAM_DOMAIN", "ACCESS_AUD"]
 	},
+	// 1 日 1 回、7 日より古い metrics を消す(UTC 18:17 = 日本時間 3:17)。
+	"triggers": { "crons": ["17 18 * * *"] },
 	"observability": { "enabled": true }
 }

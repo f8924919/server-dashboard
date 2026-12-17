@@ -1,0 +1,462 @@
+// Package collect は、ホストの情報とリソースを /etc と /proc から集める。
+// 読むファイルの根と、外部のコマンド・statfs・待ち時間は System で差し替えられる(テストのため)。
+package collect
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/f8924919/server-dashboard/agent/internal/payload"
+)
+
+// System は、集めるときに触る外部のもの。
+type System struct {
+	// Root は /etc や /var を読むときの根。本番は "/"。
+	Root string
+	// Proc は /proc の場所。本番は "/proc"。
+	Proc string
+	// Hostname は、ホスト名を返す。
+	Hostname func() (string, error)
+	// Statfs は、マウントの容量を返す。
+	Statfs func(path string) (total, used uint64, err error)
+	// Run は、コマンドを実行して、標準出力と終了コードを返す。見つからないときは err を返す。
+	Run func(ctx context.Context, name string, args ...string) (stdout string, exitCode int, err error)
+	// Sleep は、CPU 使用率の 2 回の読み取りの間に待つ。
+	Sleep func(time.Duration)
+	// Arch は、CPU のアーキテクチャ。
+	Arch string
+}
+
+// Real は、本番の System を返す。
+func Real() System {
+	return System{
+		Root:     "/",
+		Proc:     "/proc",
+		Hostname: os.Hostname,
+		Statfs:   statfs,
+		Run:      run,
+		Sleep:    time.Sleep,
+		Arch:     runtime.GOARCH,
+	}
+}
+
+func statfs(path string) (uint64, uint64, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(path, &st); err != nil {
+		return 0, 0, err
+	}
+	bsize := uint64(st.Bsize)
+	total := st.Blocks * bsize
+	used := (st.Blocks - st.Bfree) * bsize
+	return total, used, nil
+}
+
+func run(ctx context.Context, name string, args ...string) (string, int, error) {
+	var out bytes.Buffer
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Stdout = &out
+	err := cmd.Run()
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return out.String(), exitErr.ExitCode(), nil
+	}
+	if err != nil {
+		return "", -1, err
+	}
+	return out.String(), 0, nil
+}
+
+// Result は、集めた値と、集められなかったことの記録。
+type Result struct {
+	Host      payload.Host
+	Resources payload.Resources
+	Errors    []payload.CollectError
+}
+
+// Collect は、host と resources を集める。必須の値が読めなければ err を返す(送らずに失敗で終わるため)。
+func Collect(ctx context.Context, sys System) (Result, error) {
+	var r Result
+	var err error
+
+	osr, err := readOSRelease(sys)
+	if err != nil {
+		return r, fmt.Errorf("os-release: %w", err)
+	}
+	r.Host.OS = osr.prettyName()
+	r.Host.Arch = sys.Arch
+
+	if r.Host.Hostname, err = sys.Hostname(); err != nil {
+		return r, fmt.Errorf("hostname: %w", err)
+	}
+	kernel, err := os.ReadFile(filepath.Join(sys.Proc, "sys/kernel/osrelease"))
+	if err != nil {
+		return r, fmt.Errorf("kernel: %w", err)
+	}
+	r.Host.Kernel = strings.TrimSpace(string(kernel))
+	if r.Host.UptimeSec, err = readUptime(sys); err != nil {
+		return r, fmt.Errorf("uptime: %w", err)
+	}
+
+	reboot, rerr := rebootRequired(ctx, sys, osr)
+	r.Host.RebootRequired = reboot
+	if rerr != nil {
+		r.Errors = append(r.Errors, payload.CollectError{Source: "reboot", Message: rerr.Error()})
+	}
+
+	if r.Resources.CPUPercent, err = cpuPercent(sys); err != nil {
+		return r, fmt.Errorf("cpu: %w", err)
+	}
+	if r.Resources.Load, err = readLoad(sys); err != nil {
+		return r, fmt.Errorf("load: %w", err)
+	}
+	if r.Resources.MemTotalBytes, r.Resources.MemUsedBytes, err = readMemory(sys); err != nil {
+		return r, fmt.Errorf("memory: %w", err)
+	}
+	disks, derrs, err := readDisks(sys)
+	if err != nil {
+		return r, fmt.Errorf("disks: %w", err)
+	}
+	r.Resources.Disks = disks
+	r.Errors = append(r.Errors, derrs...)
+	return r, nil
+}
+
+// --- os-release ---
+
+type osRelease map[string]string
+
+func readOSRelease(sys System) (osRelease, error) {
+	b, err := os.ReadFile(filepath.Join(sys.Root, "etc/os-release"))
+	if err != nil {
+		return nil, err
+	}
+	out := osRelease{}
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		if uq, err := strconv.Unquote(v); err == nil {
+			v = uq
+		} else {
+			v = strings.Trim(v, `'"`)
+		}
+		out[k] = v
+	}
+	return out, sc.Err()
+}
+
+func (o osRelease) prettyName() string {
+	if v := o["PRETTY_NAME"]; v != "" {
+		return v
+	}
+	return strings.TrimSpace(o["NAME"] + " " + o["VERSION_ID"])
+}
+
+type family int
+
+const (
+	familyUnknown family = iota
+	familyDebian
+	familyRHEL
+)
+
+func (o osRelease) family() family {
+	ids := append([]string{o["ID"]}, strings.Fields(o["ID_LIKE"])...)
+	for _, id := range ids {
+		switch id {
+		case "debian", "ubuntu":
+			return familyDebian
+		case "rhel", "fedora", "centos", "almalinux", "rocky", "ol":
+			return familyRHEL
+		}
+	}
+	return familyUnknown
+}
+
+// --- reboot ---
+
+const (
+	needsRestartingTimeout = 10 * time.Second
+	msgRebootRequired      = "Reboot is required"
+	msgRebootNotNecessary  = "Reboot should not be necessary"
+)
+
+// rebootRequired は、判定できたときだけ true/false を返す。判定できなければ nil と理由。
+func rebootRequired(ctx context.Context, sys System, osr osRelease) (*bool, error) {
+	yes, no := true, false
+	switch osr.family() {
+	case familyDebian:
+		_, err := os.Stat(filepath.Join(sys.Root, "var/run/reboot-required"))
+		switch {
+		case err == nil:
+			return &yes, nil
+		case errors.Is(err, os.ErrNotExist):
+			return &no, nil
+		default:
+			return nil, err
+		}
+	case familyRHEL:
+		ctx, cancel := context.WithTimeout(ctx, needsRestartingTimeout)
+		defer cancel()
+		out, code, err := sys.Run(ctx, "needs-restarting", "-r")
+		if err != nil {
+			return nil, fmt.Errorf("needs-restarting を実行できない: %w", err)
+		}
+		// needs-restarting はエラーのときも 1 を返すので、文言も合うときだけ判定する。
+		switch {
+		case code == 1 && strings.Contains(out, msgRebootRequired):
+			return &yes, nil
+		case code == 0 && strings.Contains(out, msgRebootNotNecessary):
+			return &no, nil
+		default:
+			first, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+			return nil, fmt.Errorf("needs-restarting の結果を判定できない(終了コード %d): %s", code, first)
+		}
+	default:
+		return nil, fmt.Errorf("この OS(ID=%s)では判定しない", osr["ID"])
+	}
+}
+
+// --- uptime, load, memory ---
+
+func readUptime(sys System) (uint64, error) {
+	b, err := os.ReadFile(filepath.Join(sys.Proc, "uptime"))
+	if err != nil {
+		return 0, err
+	}
+	fields := strings.Fields(string(b))
+	if len(fields) < 1 {
+		return 0, errors.New("形が違う")
+	}
+	v, err := strconv.ParseFloat(fields[0], 64)
+	if err != nil || v < 0 {
+		return 0, fmt.Errorf("形が違う: %q", fields[0])
+	}
+	return uint64(v), nil
+}
+
+func readLoad(sys System) ([3]float64, error) {
+	var out [3]float64
+	b, err := os.ReadFile(filepath.Join(sys.Proc, "loadavg"))
+	if err != nil {
+		return out, err
+	}
+	fields := strings.Fields(string(b))
+	if len(fields) < 3 {
+		return out, errors.New("形が違う")
+	}
+	for i := range out {
+		if out[i], err = strconv.ParseFloat(fields[i], 64); err != nil {
+			return out, fmt.Errorf("形が違う: %w", err)
+		}
+	}
+	return out, nil
+}
+
+func readMemory(sys System) (total, used uint64, err error) {
+	b, err := os.ReadFile(filepath.Join(sys.Proc, "meminfo"))
+	if err != nil {
+		return 0, 0, err
+	}
+	kb := map[string]uint64{}
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	for sc.Scan() {
+		k, v, ok := strings.Cut(sc.Text(), ":")
+		if !ok {
+			continue
+		}
+		f := strings.Fields(v)
+		if len(f) == 0 {
+			continue
+		}
+		n, err := strconv.ParseUint(f[0], 10, 64)
+		if err != nil {
+			continue
+		}
+		kb[k] = n
+	}
+	t, ok := kb["MemTotal"]
+	if !ok {
+		return 0, 0, errors.New("MemTotal が無い")
+	}
+	avail, ok := kb["MemAvailable"]
+	if !ok {
+		// 古いカーネルの近似。
+		avail = kb["MemFree"] + kb["Buffers"] + kb["Cached"]
+	}
+	if avail > t {
+		avail = t
+	}
+	return t * 1024, (t - avail) * 1024, nil
+}
+
+// --- cpu ---
+
+const cpuSampleInterval = time.Second
+
+type cpuTimes struct{ total, idle uint64 }
+
+func readCPUTimes(sys System) (cpuTimes, error) {
+	b, err := os.ReadFile(filepath.Join(sys.Proc, "stat"))
+	if err != nil {
+		return cpuTimes{}, err
+	}
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) < 5 || f[0] != "cpu" {
+			continue
+		}
+		var vals [8]uint64
+		// user nice system idle iowait irq softirq steal。guest は user に含まれるので足さない。
+		for i := 0; i < len(vals) && i+1 < len(f); i++ {
+			v, err := strconv.ParseUint(f[i+1], 10, 64)
+			if err != nil {
+				return cpuTimes{}, fmt.Errorf("形が違う: %w", err)
+			}
+			vals[i] = v
+		}
+		var t cpuTimes
+		for _, v := range vals {
+			t.total += v
+		}
+		t.idle = vals[3] + vals[4]
+		return t, nil
+	}
+	return cpuTimes{}, errors.New("cpu の行が無い")
+}
+
+func cpuPercent(sys System) (float64, error) {
+	a, err := readCPUTimes(sys)
+	if err != nil {
+		return 0, err
+	}
+	sys.Sleep(cpuSampleInterval)
+	b, err := readCPUTimes(sys)
+	if err != nil {
+		return 0, err
+	}
+	if b.total <= a.total {
+		return 0, nil
+	}
+	dt := float64(b.total - a.total)
+	var didle float64
+	if b.idle > a.idle {
+		didle = float64(b.idle - a.idle)
+	}
+	p := (dt - didle) / dt * 100
+	if p < 0 {
+		p = 0
+	}
+	if p > 100 {
+		p = 100
+	}
+	return p, nil
+}
+
+// --- disks ---
+
+// localFilesystems は、statfs してよいローカルのブロックデバイスのファイルシステム。
+// nfs、cifs、fuse などのネットワークのファイルシステムは含めない(相手が止まったときに固まらないため)。
+var localFilesystems = map[string]bool{
+	"ext2": true, "ext3": true, "ext4": true, "xfs": true, "btrfs": true, "zfs": true,
+	"vfat": true, "exfat": true, "f2fs": true, "jfs": true, "reiserfs": true, "bcachefs": true,
+}
+
+type mountEntry struct {
+	device, mount, fstype string
+}
+
+// unescapeMount は、mountinfo の 8 進のエスケープ(\040 など)を戻す。
+func unescapeMount(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) {
+			if n, err := strconv.ParseUint(s[i+1:i+4], 8, 8); err == nil {
+				b.WriteByte(byte(n))
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func readMounts(sys System) ([]mountEntry, error) {
+	b, err := os.ReadFile(filepath.Join(sys.Proc, "self/mountinfo"))
+	if err != nil {
+		return nil, err
+	}
+	var out []mountEntry
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		// id parent major:minor root mountpoint options [optional...] - fstype source superoptions
+		left, right, ok := strings.Cut(sc.Text(), " - ")
+		if !ok {
+			continue
+		}
+		lf, rf := strings.Fields(left), strings.Fields(right)
+		if len(lf) < 5 || len(rf) < 1 {
+			continue
+		}
+		out = append(out, mountEntry{device: lf[2], mount: unescapeMount(lf[4]), fstype: rf[0]})
+	}
+	return out, sc.Err()
+}
+
+func readDisks(sys System) ([]payload.Disk, []payload.CollectError, error) {
+	mounts, err := readMounts(sys)
+	if err != nil {
+		return nil, nil, err
+	}
+	// 同じデバイスは、いちばん短いマウント先にまとめる(bind mount などの重複を除く)。
+	byDevice := map[string]mountEntry{}
+	for _, m := range mounts {
+		if !localFilesystems[m.fstype] {
+			continue
+		}
+		if cur, ok := byDevice[m.device]; !ok || len(m.mount) < len(cur.mount) {
+			byDevice[m.device] = m
+		}
+	}
+	entries := make([]mountEntry, 0, len(byDevice))
+	for _, m := range byDevice {
+		entries = append(entries, m)
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].mount < entries[j].mount })
+
+	disks := []payload.Disk{}
+	var errs []payload.CollectError
+	for _, m := range entries {
+		total, used, err := sys.Statfs(m.mount)
+		if err != nil {
+			errs = append(errs, payload.CollectError{Source: "disks", Message: fmt.Sprintf("%s: %v", m.mount, err)})
+			continue
+		}
+		disks = append(disks, payload.Disk{Mount: m.mount, TotalBytes: total, UsedBytes: used})
+	}
+	return disks, errs, nil
+}

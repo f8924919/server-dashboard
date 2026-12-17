@@ -1,0 +1,249 @@
+package collect
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/f8924919/server-dashboard/agent/internal/payload"
+)
+
+// fakeSystem は、testdata/<name> を一時ディレクトリに写し、そこを根にした System を返す。
+// Sleep のときに /proc/stat を stat.2 に差し替え、CPU 使用率の 2 回目の読み取りを作る。
+func fakeSystem(t *testing.T, name string) (System, *[]string) {
+	t.Helper()
+	dir := t.TempDir()
+	src := filepath.Join("testdata", name)
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, path)
+		dst := filepath.Join(dir, rel)
+		if d.IsDir() {
+			return os.MkdirAll(dst, 0o755)
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(dst, b, 0o644)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proc := filepath.Join(dir, "proc")
+	var statfsCalls []string
+	sys := System{
+		Root:     dir,
+		Proc:     proc,
+		Hostname: func() (string, error) { return "test-host", nil },
+		Statfs: func(path string) (uint64, uint64, error) {
+			statfsCalls = append(statfsCalls, path)
+			return 1000, 250, nil
+		},
+		Run: func(context.Context, string, ...string) (string, int, error) {
+			return "", -1, errors.New("not configured")
+		},
+		Sleep: func(time.Duration) {
+			b, err := os.ReadFile(filepath.Join(proc, "stat.2"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(proc, "stat"), b, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+		Arch: "amd64",
+	}
+	return sys, &statfsCalls
+}
+
+func withNeedsRestarting(sys System, out string, code int, err error) System {
+	sys.Run = func(_ context.Context, name string, args ...string) (string, int, error) {
+		if name != "needs-restarting" || strings.Join(args, " ") != "-r" {
+			return "", -1, errors.New("unexpected command")
+		}
+		return out, code, err
+	}
+	return sys
+}
+
+const (
+	outRequired  = "Core libraries or services have been updated since boot-up:\n  * kernel\n\nReboot is required to fully utilize these updates.\nMore information: https://access.redhat.com/solutions/27943\n"
+	outNotNeeded = "No core libraries or services have been updated since boot-up.\nReboot should not be necessary.\n"
+)
+
+func TestCollectAlma(t *testing.T) {
+	sys, statfsCalls := fakeSystem(t, "alma")
+	sys = withNeedsRestarting(sys, outNotNeeded, 0, nil)
+
+	r, err := Collect(context.Background(), sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := r.Host
+	if h.Hostname != "test-host" || h.OS != "AlmaLinux 9.5 (Teal Serval)" || h.Kernel != "5.14.0-503.11.1.el9_5.x86_64" || h.Arch != "amd64" {
+		t.Errorf("host = %+v", h)
+	}
+	if h.UptimeSec != 259200 {
+		t.Errorf("uptime = %d", h.UptimeSec)
+	}
+	if h.RebootRequired == nil || *h.RebootRequired {
+		t.Errorf("reboot_required = %v, want false", h.RebootRequired)
+	}
+
+	res := r.Resources
+	// Δtotal = (1300+600+8500+600) − (1000+500+8000+500) = 1000、Δidle = (8500+600) − (8000+500) = 600 → 40%
+	if math.Abs(res.CPUPercent-40) > 1e-9 {
+		t.Errorf("cpu = %v, want 40", res.CPUPercent)
+	}
+	if res.Load != [3]float64{0.12, 0.20, 0.18} {
+		t.Errorf("load = %v", res.Load)
+	}
+	if res.MemTotalBytes != 16384000*1024 || res.MemUsedBytes != (16384000-12288000)*1024 {
+		t.Errorf("mem = %d / %d", res.MemUsedBytes, res.MemTotalBytes)
+	}
+
+	// ローカルの xfs/ext4 だけ。同じデバイス(253:0)の bind は短い方にまとめる。
+	// tmpfs、autofs、nfs4、overlay、cifs、fuse は statfs しない。
+	wantMounts := []string{"/", "/boot", "/data disk"}
+	if strings.Join(*statfsCalls, ",") != strings.Join(wantMounts, ",") {
+		t.Errorf("statfs した場所 = %v, want %v", *statfsCalls, wantMounts)
+	}
+	if len(res.Disks) != 3 || res.Disks[2] != (payload.Disk{Mount: "/data disk", TotalBytes: 1000, UsedBytes: 250}) {
+		t.Errorf("disks = %+v", res.Disks)
+	}
+	if len(r.Errors) != 0 {
+		t.Errorf("errors = %+v", r.Errors)
+	}
+}
+
+func TestCollectUbuntu(t *testing.T) {
+	sys, _ := fakeSystem(t, "ubuntu")
+	r, err := Collect(context.Background(), sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Host.OS != "Ubuntu 24.04.1 LTS" {
+		t.Errorf("os = %q", r.Host.OS)
+	}
+	// /var/run/reboot-required がある。
+	if r.Host.RebootRequired == nil || !*r.Host.RebootRequired {
+		t.Errorf("reboot_required = %v, want true", r.Host.RebootRequired)
+	}
+	// MemAvailable が無いときは MemFree + Buffers + Cached で近似する。
+	wantUsed := uint64(8192000-(1024000+512000+2048000)) * 1024
+	if r.Resources.MemUsedBytes != wantUsed {
+		t.Errorf("mem used = %d, want %d", r.Resources.MemUsedBytes, wantUsed)
+	}
+
+	if err := os.Remove(filepath.Join(sys.Root, "var/run/reboot-required")); err != nil {
+		t.Fatal(err)
+	}
+	r, err = Collect(context.Background(), sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Host.RebootRequired == nil || *r.Host.RebootRequired {
+		t.Errorf("ファイルが無いとき reboot_required = %v, want false", r.Host.RebootRequired)
+	}
+}
+
+func TestRebootRequiredNeedsRestarting(t *testing.T) {
+	cases := []struct {
+		name string
+		out  string
+		code int
+		err  error
+		want *bool
+	}{
+		{"必要", outRequired, 1, nil, ptr(true)},
+		{"不要", outNotNeeded, 0, nil, ptr(false)},
+		{"エラーで終了コード 1(文言なし)は判定しない", "Error: Cache-only enabled but no cache for 'baseos'\n", 1, nil, nil},
+		{"終了コード 0 でも文言が違えば判定しない", "something else\n", 0, nil, nil},
+		{"文言が必要でも終了コードが 0 なら判定しない", outRequired, 0, nil, nil},
+		{"コマンドが無い", "", -1, errors.New("executable file not found"), nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			sys, _ := fakeSystem(t, "alma")
+			sys = withNeedsRestarting(sys, c.out, c.code, c.err)
+			r, err := Collect(context.Background(), sys)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := r.Host.RebootRequired
+			if (got == nil) != (c.want == nil) || (got != nil && *got != *c.want) {
+				t.Fatalf("reboot_required = %v, want %v", deref(got), deref(c.want))
+			}
+			if c.want == nil && (len(r.Errors) != 1 || r.Errors[0].Source != "reboot") {
+				t.Errorf("判定できないときは errors に reboot を書く: %+v", r.Errors)
+			}
+		})
+	}
+}
+
+func TestCollectFailsWithoutRequiredFiles(t *testing.T) {
+	sys, _ := fakeSystem(t, "alma")
+	sys = withNeedsRestarting(sys, outNotNeeded, 0, nil)
+	if err := os.Remove(filepath.Join(sys.Proc, "meminfo")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Collect(context.Background(), sys); err == nil || !strings.Contains(err.Error(), "memory") {
+		t.Fatalf("meminfo が無いときは失敗する: err = %v", err)
+	}
+}
+
+func TestStatfsErrorIsRecorded(t *testing.T) {
+	sys, _ := fakeSystem(t, "alma")
+	sys = withNeedsRestarting(sys, outNotNeeded, 0, nil)
+	sys.Statfs = func(path string) (uint64, uint64, error) {
+		if path == "/boot" {
+			return 0, 0, errors.New("permission denied")
+		}
+		return 10, 5, nil
+	}
+	r, err := Collect(context.Background(), sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Resources.Disks) != 2 {
+		t.Errorf("disks = %+v", r.Resources.Disks)
+	}
+	if len(r.Errors) != 1 || r.Errors[0].Source != "disks" || !strings.Contains(r.Errors[0].Message, "/boot") {
+		t.Errorf("errors = %+v", r.Errors)
+	}
+}
+
+func TestUnescapeMount(t *testing.T) {
+	cases := map[string]string{
+		`/plain`:         "/plain",
+		`/data\040disk`:  "/data disk",
+		`/tab\011here`:   "/tab\there",
+		`/back\134slash`: `/back\slash`,
+		`/short\04`:      `/short\04`,
+		`/not\999octal`:  `/not\999octal`,
+	}
+	for in, want := range cases {
+		if got := unescapeMount(in); got != want {
+			t.Errorf("unescapeMount(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func deref(b *bool) any {
+	if b == nil {
+		return nil
+	}
+	return *b
+}

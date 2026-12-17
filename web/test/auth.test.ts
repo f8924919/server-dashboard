@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { base64url, SignJWT } from "jose";
 import { beforeAll, describe, expect, it } from "vitest";
+import hostOnly from "../../fixtures/ingest/v1/host-only.json";
 import { jwksUrl, principalOf } from "../src/worker/auth";
 import {
 	insertServer,
@@ -25,13 +26,20 @@ function get(path: string, token?: string, bindings: Env = env) {
 	return app.request(path, { headers }, bindings);
 }
 
-function ingest(token: string) {
+function payloadFor(hostname: string) {
+	return JSON.stringify({ ...hostOnly, host: { ...hostOnly.host, hostname } });
+}
+
+function ingest(token: string, body = payloadFor("example-host")) {
 	return app.request(
 		"/api/ingest",
 		{
 			method: "POST",
-			headers: { "Cf-Access-Jwt-Assertion": token },
-			body: "{}",
+			headers: {
+				"Cf-Access-Jwt-Assertion": token,
+				"Content-Type": "application/json",
+			},
+			body,
 		},
 		env,
 	);
@@ -174,27 +182,28 @@ describe("利用者(ブラウザ)", () => {
 });
 
 describe("サーバー(Service Token)", () => {
-	it("登録済みの Client ID なら、その行のサーバーに決まる(2 台のうち正しい方)", async () => {
+	it("登録済みの Client ID なら、その行のサーバーとして記録される(2 台のうち正しい方)", async () => {
 		await insertServer("srv-a", "client-a.access");
 		await insertServer("srv-b", "client-b.access");
 
 		const resA = await ingest(
 			await sign(keys, serviceClaims("client-a.access")),
+			payloadFor("host-a"),
 		);
-		expect(resA.status).toBe(501);
-		expect(await resA.json()).toEqual({
-			error: "not_implemented",
-			server_id: "srv-a",
-		});
-
+		expect(resA.status).toBe(200);
 		const resB = await ingest(
 			await sign(keys, serviceClaims("client-b.access")),
+			payloadFor("host-b"),
 		);
-		expect(resB.status).toBe(501);
-		expect(await resB.json()).toEqual({
-			error: "not_implemented",
-			server_id: "srv-b",
-		});
+		expect(resB.status).toBe(200);
+
+		const rows = await env.DB.prepare(
+			"SELECT server_id, hostname FROM snapshots ORDER BY server_id",
+		).all();
+		expect(rows.results).toEqual([
+			{ server_id: "srv-a", hostname: "host-a" },
+			{ server_id: "srv-b", hostname: "host-b" },
+		]);
 	});
 
 	it("未登録の Client ID は 403", async () => {
