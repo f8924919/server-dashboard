@@ -13,7 +13,9 @@
 		"deploy:dry-run": "wrangler deploy --dry-run"
 	},
 	"dependencies": {
+		"drizzle-orm": "^0.45.4",
 		"hono": "^5.0.3",
+		"jose": "^6.3.1",
 		"react": "^19.3.1",
 		"react-dom": "^19.3.1"
 	},
@@ -25,6 +27,7 @@
 		"@types/react": "^19.3.4",
 		"@types/react-dom": "^19.3.0",
 		"@vitejs/plugin-react": "^6.3.1",
+		"drizzle-kit": "^0.31.11",
 		"typescript": "^7.0.2",
 		"vite": "^8.4.4",
 		"vitest": "^5.1.2",
