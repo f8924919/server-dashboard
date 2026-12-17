@@ -13,12 +13,18 @@ import type {
 	ServerSummary,
 	SnapshotSummary,
 } from "../../shared/api";
-import { servers, snapshots } from "../db/schema";
+import {
+	imageChecks,
+	manifestPlatforms,
+	servers,
+	snapshots,
+} from "../db/schema";
 import { NEXT_INTERVAL_SEC } from "../ingest/route";
 import {
 	containers as containersSchema,
 	packages as packagesSchema,
 } from "../ingest/schema";
+import { checkKey, judge, type Lookups, manifestKey } from "../registry/judge";
 
 /** 最終受信から送信間隔の 3 倍を超えたら Stale(docs/spec/requirements.md の R2)。 */
 export const STALE_AFTER_SEC = NEXT_INTERVAL_SEC * 3;
@@ -42,9 +48,9 @@ const STATUS_ORDER: Record<ServerStatus, number> = {
 function updatesRank(s: ServerSummary): number {
 	if (s.status !== "online") return 2;
 	const d = s.snapshot?.packages.data;
-	if (!d) return 2;
-	if (d.security_count > 0) return 0;
-	return d.count > 0 ? 1 : 2;
+	if (d && d.security_count > 0) return 0;
+	if (d && d.count > 0) return 1;
+	return (s.snapshot?.containers.data?.updates ?? 0) > 0 ? 1 : 2;
 }
 
 /**
@@ -110,7 +116,11 @@ export function compareContainers(a: ContainerItem, b: ContainerItem): number {
 }
 
 /** 保存したコンテナの JSON を読む。壊れていれば failed として扱う(readPackages と同じ)。 */
-export function readContainers(row: SnapshotRow): ContainersDetail {
+export function readContainers(
+	row: SnapshotRow,
+	lookups: Lookups,
+	now: Date,
+): ContainersDetail {
 	if (row.containersState === "not_collected") {
 		return { state: "not_collected", data: null };
 	}
@@ -125,7 +135,9 @@ export function readContainers(row: SnapshotRow): ContainersDetail {
 	}
 	if (!parsed.success) return { state: "failed", data: null };
 	const c = parsed.data;
-	const items = [...c.items].sort(compareContainers);
+	const items: ContainerItem[] = c.items
+		.map((i) => ({ ...i, update: judge(i, row.arch, lookups, now) }))
+		.sort(compareContainers);
 	return {
 		state: row.containersState === "ok" ? "ok" : "failed",
 		data: {
@@ -134,6 +146,7 @@ export function readContainers(row: SnapshotRow): ContainersDetail {
 			received_at: row.containersOkAt,
 			count: items.length,
 			running: items.filter((i) => i.state === "running").length,
+			updates: items.filter((i) => i.update.status === "available").length,
 			items,
 		},
 	};
@@ -172,11 +185,26 @@ export function readPackages(row: SnapshotRow): PackagesDetail {
 	};
 }
 
-function toSnapshot(row: SnapshotRow) {
+/** 判定に使う表を読む。どちらも Cron が、使われている参照だけに保つ。 */
+export async function loadLookups(d1: D1Database): Promise<Lookups> {
+	const db = drizzle(d1);
+	const [checks, manifests] = await Promise.all([
+		db.select().from(imageChecks),
+		db.select().from(manifestPlatforms),
+	]);
+	return {
+		checks: new Map(checks.map((c) => [checkKey(c.ref, c.arch), c])),
+		manifests: new Map(
+			manifests.map((m) => [manifestKey(m.repo, m.digest, m.arch), m]),
+		),
+	};
+}
+
+function toSnapshot(row: SnapshotRow, lookups: Lookups, now: Date) {
 	const disks = parseArray<DiskUsage>(row.disks);
 	const errors = parseArray<CollectError>(row.errors);
 	const packages = readPackages(row);
-	const containers = readContainers(row);
+	const containers = readContainers(row, lookups, now);
 	const summary: Omit<SnapshotSummary, "packages" | "containers"> = {
 		received_at: row.receivedAt,
 		collected_at: row.collectedAt,
@@ -212,6 +240,7 @@ function toSnapshot(row: SnapshotRow) {
 			received_at: containers.data.received_at,
 			count: containers.data.count,
 			running: containers.data.running,
+			updates: containers.data.updates,
 		},
 	};
 	return {
@@ -235,12 +264,13 @@ export async function listServers(
 		.leftJoin(snapshots, eq(snapshots.serverId, servers.id))
 		.where(eq(servers.enabled, true))
 		.orderBy(asc(servers.displayName));
+	const lookups = await loadLookups(d1);
 
 	const list: ServerSummary[] = rows.map(({ servers: s, snapshots: snap }) => ({
 		id: s.id,
 		display_name: s.displayName,
 		status: statusOf(snap?.receivedAt ?? null, now),
-		snapshot: snap ? toSnapshot(snap).summary : null,
+		snapshot: snap ? toSnapshot(snap, lookups, now).summary : null,
 	}));
 	list.sort(compareServers);
 	return {
@@ -263,7 +293,9 @@ export async function getServer(
 		.limit(1);
 	if (!row) return null;
 
-	const snap = row.snapshots ? toSnapshot(row.snapshots) : null;
+	const snap = row.snapshots
+		? toSnapshot(row.snapshots, await loadLookups(d1), now)
+		: null;
 	return {
 		now: now.toISOString(),
 		stale_after_sec: STALE_AFTER_SEC,

@@ -130,6 +130,50 @@ Content-Type: application/json
 
 ## コンテナの更新の判定(Worker 側)
 
-- Cron(既定 1 時間ごと)で、全サーバーの `image` をまとめて重複を除き、レジストリから、そのタグの今の manifest の digest を取る(HEAD リクエスト)。
-- `repo_digests` に今の digest が含まれていれば「最新」、含まれなければ「更新あり」。`repo_digests` が空(ローカルでビルドしたイメージ)や、レジストリに届かないときは「判定不能」とし、理由を残す。
-- マルチアーキテクチャのイメージでは、index の digest で比べる。**(実装時に、Docker Hub と ghcr.io の実物で確かめる)**
+コンテナごとに、同じタグの新しいイメージがレジストリにあるかを判定する。payload の `image` と `repo_digests` は信頼できない入力として扱う。
+
+### 参照の正規化
+
+- `image` を Docker と同じ規則で分ける。最初の要素に `.` か `:` があるか `localhost` ならレジストリ、無ければ docker.io。docker.io で `/` が無ければ `library/` を付ける。タグが無ければ `latest`。
+- リポジトリの名前とタグは OCI の文法で確かめる。名前は 255 文字まで。
+- 問い合わせるレジストリは docker.io、ghcr.io、lscr.io だけ。token の発行元は、docker.io は auth.docker.io、ghcr.io と lscr.io は ghcr.io だけを認める(https、ポートと userinfo なし)。
+- `repo_digests` の名前も同じ規則で正規化し、問い合わせる参照と同じリポジトリの digest だけを比べる。
+
+### 確認(Cron、毎時)
+
+- 有効なサーバーのコンテナから、(参照, サーバーの `host.arch`)の組を集める。`repo_digests` が空のもの、正規化できないもの、一覧に無いレジストリのものは問い合わせない。
+- `image_checks` の行のうち、確かめてから 50 分を過ぎたものを、まだ確かめていないもの、古いものの順に確かめる。`unauthorized` と `not_found` で終わったものは 24 時間おきで、ほかのものの後に回す(存在しない参照を大量に送られても、ほかの参照の確認を止めないため)。回数制限(429)を返したレジストリには、その回はもう送らない。1 回の Cron の外への要求は 40 回まで(Workers の無料プランの上限 50 に収める)。参照を始める前に、その参照の最大の回数が残っていることを確かめる。
+- 1 つの参照の確認:
+  1. 匿名で HEAD を送り、401 の challenge から token を取る(scope は自分で作る)。challenge と token は Cron の中で使い回す。
+  2. token 付きで、タグの manifest に HEAD を送る(Accept は OCI と Docker の index と manifest)。`Docker-Content-Digest` をタグの digest として必ず保存する。
+  3. どのコンテナでも、タグの digest が手元の digest と一致すれば、ここで終わる。
+  4. 一致しないものがあれば、タグの index を GET し(Content-Type が無ければ本文で index かを見分ける)、`os` が linux で `architecture` が `host.arch` の manifest の digest を取る(タグが単一の manifest なら、その digest)。候補が無ければ `no_platform`、複数なら `ambiguous_platform`。
+  5. 手元の digest のうち、まだ調べていないものを digest で GET し、同じ arch の manifest の digest を取る。digest で取った中身は変わらないので、`manifest_platforms` に保存して使い回す。
+  6. 手元の digest の arch の manifest がどれも 4 と一致せず、`image_id` が手元の digest のどれとも違う(従来の保存方式で、`image_id` は config の digest)なら、4 の manifest を GET して config の digest を保存する。manifest の形だけが変わった場合(media type の変換、圧縮の違い)と、手元の digest がレジストリから消えた場合に、中身で比べるため。
+- 転送(3xx)には従わない。1 つの要求の締め切りは 10 秒、本文は 256 KiB まで。
+- 失敗の区分: `unauthorized`(token を付けても 401 / 403)、`not_found`(404)、`rate_limited`(429)、`realm_not_allowed`、`no_platform`、`ambiguous_platform`、`http`、`network`。
+- 使われなくなって 7 日たった参照の行は消す。
+
+### 判定(読むとき)
+
+上から順に、最初に当てはまるものにする。
+
+| 条件 | 結果 |
+|---|---|
+| `image` がイメージ ID(タグが外れた) | 判定不能(タグが無い) |
+| digest 指定(`@sha256:`) | 判定不能(digest 指定) |
+| 文法に合わない | 判定不能(参照を読めない) |
+| 一覧に無いレジストリ | 判定不能(対象外のレジストリ) |
+| `repo_digests` が空 | 判定不能(ローカルでビルド) |
+| 同じリポジトリの digest が無い | 判定不能(取得元が違う) |
+| タグの digest がまだ無い | 失敗の区分があれば判定不能(その理由)、無ければ確認待ち |
+| タグの digest が手元の digest にある | 最新 |
+| 今のタグの digest について、arch の manifest の digest が無い | 判定不能(理由)か確認待ち |
+| arch の manifest の digest が手元の digest にある | 最新 |
+| 手元の digest のどれかの、同じ arch の manifest の digest が一致する | 最新(index だけが変わった) |
+| まだ調べていない手元の digest がある | 判定不能(理由)か確認待ち |
+| `image_id` が手元の digest のどれとも違い、config の digest がある | `image_id` と一致すれば最新、違えば更新あり |
+| 手元の digest の、同じ arch の manifest の digest が分かっていて、違う | 更新あり |
+| それ以外 | 判定不能(手元のイメージの情報がレジストリに無い) |
+
+- タグの digest を最後に確かめたのが 24 時間より前か、最後の確認が失敗していれば、確かめた時刻を添える。

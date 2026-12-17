@@ -3,6 +3,7 @@ import type {
 	ContainerItem,
 	ContainersDetail,
 	ContainersSummary,
+	ContainerUpdate,
 } from "../shared/api";
 import { dateTime, relativeTime } from "./format";
 
@@ -33,6 +34,11 @@ export function ContainersLine({
 					{data.supported ? (
 						<>
 							コンテナ <strong>{data.count}</strong>(稼働 {data.running})
+							{data.updates > 0 && (
+								<span className="flag flag-warning">
+									・<span aria-hidden="true">▲</span> 更新あり {data.updates}
+								</span>
+							)}
 						</>
 					) : data.runtime === "podman" ? (
 						"コンテナ: 未対応(Podman)"
@@ -49,6 +55,48 @@ export function ContainersLine({
 			)}
 		</div>
 	);
+}
+
+/** 詳細の表の「更新」の欄。状態の色には、必ず記号と文字を添える。 */
+function UpdateCell({ update }: { update: ContainerUpdate }) {
+	// 確認が古いか、最後の確認が失敗したときだけ、時刻(と、判定不能でなければ失敗の理由)を添える。
+	const note =
+		update.status !== "unknown" && update.reason ? `、${update.reason}` : "";
+	const when = update.checked_at && (
+		<span className="muted" title={dateTime(update.checked_at)}>
+			{" "}
+			(確認: {relativeTime(update.checked_at)}
+			{note})
+		</span>
+	);
+	switch (update.status) {
+		case "available":
+			return (
+				<>
+					<span className="flag flag-warning">
+						<span aria-hidden="true">▲</span> 更新あり
+					</span>
+					{when}
+				</>
+			);
+		case "latest":
+			return (
+				<>
+					<span>
+						<span aria-hidden="true">✓</span> 最新
+					</span>
+					{when}
+				</>
+			);
+		case "pending":
+			return <span className="muted">確認待ち</span>;
+		default:
+			return (
+				<span className="muted">
+					判定不能({update.reason ?? "理由不明"}){when}
+				</span>
+			);
+	}
 }
 
 /** Compose のプロジェクトごとにまとめる。null は「(Compose 外)」。並びは API の順を保つ。 */
@@ -104,8 +152,8 @@ export function ContainersSection({
 				<div className={state === "failed" ? "faded" : undefined}>
 					<p className="pkg-meta">
 						<span>
-							{data.count} 件(稼働 {data.running}
-							)。更新の有無は、レジストリとの照合を足してから表示します。
+							{data.count} 件(稼働 {data.running}、更新あり {data.updates})。
+							更新は、毎時レジストリと照らして判定します。
 						</span>
 					</p>
 					{data.items.length === 0 && (
@@ -122,6 +170,7 @@ export function ContainersSection({
 										<th scope="col">イメージ</th>
 										<th scope="col">状態</th>
 										<th scope="col">起動</th>
+										<th scope="col">更新</th>
 									</tr>
 								</thead>
 								<tbody>
@@ -148,6 +197,9 @@ export function ContainersSection({
 												) : (
 													<span className="muted">—</span>
 												)}
+											</td>
+											<td>
+												<UpdateCell update={c.update} />
 											</td>
 										</tr>
 									))}
