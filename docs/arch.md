@@ -73,7 +73,8 @@ docs/
 - `workers.dev` の経路とプレビュー URL は無効にする。
 - `ACCESS_TEAM_DOMAIN`(スキームや `/` を含まないホスト名だけ。通常は `<team>.cloudflareaccess.com`)と `ACCESS_AUD` は Secrets に置き、リポジトリに書かない。無いか形が違えば、すべての要求に `500` を返す。
 - 検証を飛ばす設定は作らない。テストは、アプリを作る関数(`createApp`)に、テスト内で作った鍵の JWKS を渡す。
-- ローカルの開発(`pnpm dev`)も、設定が無いので `500` になる。画面を作る段階(手順 4)で、手元だけで使う鍵と JWT を作る仕組みを用意する。
+- ローカルの開発: `vite.config.ts` は、開発サーバー(`vite` の `serve`)のときだけ、Worker の入口を `src/worker/dev.ts` に替える。dev.ts は起動のたびに鍵を作り、`dev@example.com` の JWT を、ヘッダーが無い要求に付けてから、本番と同じ `createApp` の検証に通す。発行元と `aud` も dev.ts の中の値(`dev-team.invalid`、`dev-aud`)で上書きするので、本物の Access の設定は使わない。
+- 本番のビルドに dev.ts が混ざると、認証が無効になる。`pnpm check` の `check:no-dev-entry`(`scripts/assert-no-dev-entry.mjs`)が、ビルド結果に dev.ts だけにある文字列が無いことを確かめる。
 
 ## エージェントの実行
 

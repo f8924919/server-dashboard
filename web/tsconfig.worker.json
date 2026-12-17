@@ -5,5 +5,10 @@
 		"types": ["./worker-configuration.d.ts", "@cloudflare/vitest-plugin/types"],
 		"tsBuildInfoFile": "./node_modules/.tmp/tsconfig.worker.tsbuildinfo"
 	},
-	"include": ["src/worker", "test", "../fixtures/ingest/**/*.json"]
+	"include": [
+		"src/worker",
+		"src/shared",
+		"test",
+		"../fixtures/ingest/**/*.json"
+	]
 }

@@ -68,7 +68,7 @@ Content-Type: application/json
 
 - `host` と `resources` は必須。エージェントは、これらを集められなければ送らずに失敗で終わる(サーバーは Stale に見える)。
 - `packages`、`containers` は、**省略**と **`null`** を区別する。
-  - 省略: そのエージェントが集めない(古い版など)。Worker は前回の値に触れない。
+  - 省略: そのエージェントが集めない(古い版など)。Worker は、その回の受信を「未収集」として記録する。以前の受信で値があっても、それを最新として扱わない(古い値が今の状態に見えないように)。
   - `null`: 集めようとして失敗した。`errors` に理由を入れる(例: `[{"source": "docker", "message": "permission denied"}]`)。Worker は前回の値を消さず、「取得失敗」として扱う。
 - `errors` は省略できる。`{ "source", "message" }` の配列。エージェントが値を上限に収めるために切り詰めたときも、ここに書く。
 - `containers.runtime` は `docker`、`podman`、`none`。エージェントは自動で判定せず、設定の `container_runtime` に従う。
