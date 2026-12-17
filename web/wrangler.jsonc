@@ -7,8 +7,23 @@
 	"workers_dev": false,
 	"preview_urls": false,
 	"assets": {
+		"binding": "ASSETS",
 		"not_found_handling": "single-page-application",
-		"run_worker_first": ["/api/*"]
+		// 静的ファイルも Worker を通し、Access の JWT を検証する(docs/arch.md)。
+		"run_worker_first": true
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "server-dashboard",
+			// 本番の D1 は手順 7 で作る。それまでは仮の値で、デプロイは失敗する。
+			"database_id": "00000000-0000-0000-0000-000000000000",
+			"migrations_dir": "migrations"
+		}
+	],
+	// 値は wrangler secret で入れる。リポジトリには書かない。
+	"secrets": {
+		"required": ["ACCESS_TEAM_DOMAIN", "ACCESS_AUD"]
 	},
 	"observability": { "enabled": true }
 }

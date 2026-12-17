@@ -67,11 +67,13 @@ docs/
 
 ## 認証
 
-- 画面と API: Access のアプリでホスト名全体を保護する。Worker は、すべての要求で `Cf-Access-Jwt-Assertion` を検証する(署名、`aud`、発行元、期限)。検証できなければ `401`。
-- 取り込み: サーバーごとに Service Token を作る。Access のポリシーで、`/api/ingest` を Service Auth で通す。Worker は、JWT の Service Token の識別子で `servers` を引く。
+- 画面と API: Access のアプリでホスト名全体を保護する。Worker は、静的ファイルも含むすべての要求で `Cf-Access-Jwt-Assertion` を検証する(RS256 の署名、`aud`、発行元 `https://<チームのドメイン>`、期限)。検証できなければ `401`。そのため `run_worker_first: true` にしている。
+- 主体: JWT に `email` があれば利用者、無く `common_name` があればサーバー(Service Token の Client ID)。利用者向けの API はサーバーを `403`、`/api/ingest` は利用者を `403` にする。役割の判定は `roleOf` の 1 か所で、MVP は全員 `viewer`。
+- 取り込み: サーバーごとに Service Token を作る。Access のポリシーで、`/api/ingest` を Service Auth で通す。Worker は、JWT の `common_name` で `servers` の有効な行を引き、記録先はその行だけで決める。**(Client ID が `common_name` に入る形は推測。手順 7 で実物の JWT で確かめる)**
 - `workers.dev` の経路とプレビュー URL は無効にする。
-- Access の `aud` とチームのドメインは、`wrangler` の Secrets / vars に置き、リポジトリに書かない。
-- ローカルの開発では、テスト用の鍵で署名した JWT を使う。検証を飛ばす設定は作らない。
+- `ACCESS_TEAM_DOMAIN`(スキームや `/` を含まないホスト名だけ。通常は `<team>.cloudflareaccess.com`)と `ACCESS_AUD` は Secrets に置き、リポジトリに書かない。無いか形が違えば、すべての要求に `500` を返す。
+- 検証を飛ばす設定は作らない。テストは、アプリを作る関数(`createApp`)に、テスト内で作った鍵の JWKS を渡す。
+- ローカルの開発(`pnpm dev`)も、設定が無いので `500` になる。画面を作る段階(手順 4)で、手元だけで使う鍵と JWT を作る仕組みを用意する。
 
 ## エージェントの実行
 
