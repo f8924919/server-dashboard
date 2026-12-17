@@ -132,6 +132,8 @@ func run(ctx context.Context, name string, args ...string) (Output, error) {
 	cmd.Env = cLocaleEnv()
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr
+	// 子プロセスが出力を開いたまま残っても、締め切りの後いつまでも待たない。
+	cmd.WaitDelay = 5 * time.Second
 	err := cmd.Run()
 	if ctx.Err() != nil {
 		return Output{}, fmt.Errorf("%s が締め切りまでに終わらなかった: %w", name, ctx.Err())

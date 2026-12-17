@@ -30,8 +30,12 @@ const STATUS_ORDER: Record<ServerStatus, number> = {
 	online: 2,
 };
 
-/** 更新の区分: セキュリティ更新あり 0、更新あり 1、その他 2。failed は前回の値で決める。 */
+/**
+ * 更新の区分: セキュリティ更新あり 0、更新あり 1、その他 2。failed は前回の値で決める。
+ * Stale と未受信は、それぞれが 1 つの区分なので、中は表示名の順(区分を分けない)。
+ */
 function updatesRank(s: ServerSummary): number {
+	if (s.status !== "online") return 2;
 	const d = s.snapshot?.packages.data;
 	if (!d) return 2;
 	if (d.security_count > 0) return 0;

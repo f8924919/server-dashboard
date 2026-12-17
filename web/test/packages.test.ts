@@ -219,4 +219,30 @@ describe("表示", () => {
 		expect(order[1]).toBe("pk-upd");
 		expect(order.slice(2)).toEqual(["pk-nc", "pk-none"]); // その他の中は表示名の順
 	});
+
+	it("Stale の中は、更新の有無によらず表示名の順", async () => {
+		for (const id of ["st-a", "st-b"]) {
+			await insertServer(id, `${id}.access`);
+			tokens[id] = await sign(keys, serviceClaims(`${id}.access`));
+		}
+		// st-b だけセキュリティ更新あり。どちらも Stale にする。
+		await ingest("st-a", withPackages([]));
+		await ingest("st-b", withPackages([{ name: "openssl", security: true }]));
+		await env.DB.prepare(
+			"UPDATE snapshots SET received_at = '2026-01-01T00:00:00.000Z' WHERE server_id IN ('st-a', 'st-b')",
+		).run();
+		const res = await app.request(
+			"/api/servers",
+			{ headers: { "Cf-Access-Jwt-Assertion": userToken } },
+			env,
+		);
+		const body = (await res.json()) as ServerListResponse;
+		const stale = body.servers
+			.filter((s) => s.id === "st-a" || s.id === "st-b")
+			.map((s) => [s.id, s.status]);
+		expect(stale).toEqual([
+			["st-a", "stale"],
+			["st-b", "stale"],
+		]);
+	});
 });
