@@ -13,7 +13,10 @@
 
 ## 確認コマンド
 
-未設定。（書くときは、それが何を確かめ、どこを通らないかを添える）
+CI(`.github/workflows/ci.yml`)が PR と `main` で同じものを実行する。
+
+- `web/` で `pnpm check`: Biome(lint と format)、`wrangler types --check` と `tsc -b`、Vitest(workerd の中で Worker を動かす)、`vite build`、`wrangler deploy --dry-run`。通らないもの: Cloudflare Access(テストには Access が無い)、本番の D1、実際のデプロイ、ブラウザでの画面の表示。
+- `agent/` で `gofmt -l .`(何も出なければ合格)、`go vet ./...`、`golangci-lint run ./...`、`go test ./...`。通らないもの: 実機の apt、dnf、Docker。実機の出力は fixture にして読ませる。
 
 ## 正解の根拠と、誤りの表れ方
 
