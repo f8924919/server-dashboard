@@ -132,7 +132,7 @@ export function PackagesSection({
 									data.upgradable.map((u) => (
 										<tr key={`${u.name} ${u.candidate}`}>
 											<td className="mono">{u.name}</td>
-											<td className="mono">{u.current}</td>
+											<td className="mono">{u.current || "—"}</td>
 											<td className="mono">{u.candidate}</td>
 											<td>
 												{u.security === true ? (

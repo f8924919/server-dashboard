@@ -2,11 +2,11 @@ package collect
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -26,7 +26,7 @@ func Packages(ctx context.Context, sys System, manager string) (*payload.Package
 	case "apt":
 		return aptPackages(ctx, sys)
 	case "dnf":
-		return nil, errors.New("dnf の収集はまだ作っていない(実機で確かめてから足す)")
+		return dnfPackages(ctx, sys)
 	}
 	return nil, fmt.Errorf("未知の package_manager: %q", manager)
 }
@@ -109,6 +109,189 @@ func parseAptList(out string) ([]payload.PackageUpdate, error) {
 		ups = append(ups, payload.PackageUpdate{Name: m[1], Candidate: m[3], Current: m[5], Security: &security})
 	}
 	return ups, nil
+}
+
+// --- dnf ---
+//
+// AlmaLinux 9(dnf 4)の実機で確かめた形(docs/spec/ingest-api.md):
+// - root ではない利用者でも、-C(キャッシュだけを使う)なら systemd の制限の下で読める。
+//   -C を外すとネットワークから取り直し、自分用の一時キャッシュに置くので使わない。
+// - check-update は、更新があれば終了コード 100、無ければ 0。出力に空行を含む。
+// - rpm -qa の epoch の無いパッケージは "(none)" と出る。
+
+func dnfPackages(ctx context.Context, sys System) (*payload.Packages, error) {
+	res, err := sys.Run(ctx, "dnf", "-q", "-C", "check-update")
+	if err != nil {
+		return nil, fmt.Errorf("dnf を実行できない: %w", err)
+	}
+	if res.Code != 0 && res.Code != 100 {
+		return nil, commandError("dnf check-update", res)
+	}
+	ups, err := parseDnfCheckUpdate(res.Stdout)
+	if err != nil {
+		return nil, err
+	}
+	if len(ups) > 0 {
+		installed, err := dnfInstalled(ctx, sys)
+		if err != nil {
+			return nil, err
+		}
+		security, serr := dnfSecurity(ctx, sys)
+		for i := range ups {
+			key := ups[i].Name // この時点では name.arch
+			ups[i].Current = strings.Join(installed[key], " / ")
+			if serr == nil {
+				s := security[key]
+				ups[i].Security = &s
+			}
+		}
+		// updateinfo が使えなくても一覧は送る。security は判定できないので null のまま。
+		if serr != nil {
+			return &payload.Packages{Manager: "dnf", CheckedAt: dnfCheckedAt(sys), Upgradable: ups}, &partialError{serr}
+		}
+	}
+	return &payload.Packages{Manager: "dnf", CheckedAt: dnfCheckedAt(sys), Upgradable: ups}, nil
+}
+
+// partialError は、一覧は集められたが、一部(security の判定)ができなかったこと。
+type partialError struct{ err error }
+
+func (e *partialError) Error() string { return e.err.Error() }
+func (e *partialError) Unwrap() error { return e.err }
+
+// IsPartial は、Packages が値と一緒に返した誤りが、一部だけの失敗かを返す。
+func IsPartial(err error) bool {
+	_, ok := err.(*partialError)
+	return ok
+}
+
+// parseDnfCheckUpdate は、check-update の出力を読む。Name には name.arch を入れる(呼び出し側で直す)。
+func parseDnfCheckUpdate(out string) ([]payload.PackageUpdate, error) {
+	ups := []payload.PackageUpdate{}
+	var pending string // 名前が長くて折り返された行
+	for line := range strings.SplitSeq(out, "\n") {
+		if strings.HasPrefix(line, "Obsoleting Packages") {
+			break // 以降は置き換えの一覧で、上に同じパッケージが出ている
+		}
+		fields := strings.Fields(line)
+		if pending != "" {
+			fields = append([]string{pending}, fields...)
+			pending = ""
+		}
+		switch {
+		case len(fields) == 0:
+			continue
+		case len(fields) == 1 && strings.Contains(fields[0], "."):
+			pending = fields[0]
+			continue
+		case len(fields) == 3 && strings.Contains(fields[0], "."):
+			ups = append(ups, payload.PackageUpdate{Name: fields[0], Candidate: fields[1]})
+		case strings.HasPrefix(line, "Security:"):
+			continue // 入れたままのセキュリティ更新の知らせ。一覧ではない
+		default:
+			first, _ := truncateRunes(strings.TrimSpace(line), 120)
+			return nil, fmt.Errorf("dnf check-update の行を読めない: %q", first)
+		}
+	}
+	if pending != "" {
+		return nil, fmt.Errorf("dnf check-update の最後の行が途中で切れている: %q", pending)
+	}
+	for i := range ups {
+		ups[i].Candidate = trimEpoch(ups[i].Candidate)
+	}
+	return ups, nil
+}
+
+// trimEpoch は、epoch が無い(または 0 の)版から "(none):" と "0:" を除く。check-update の表記に合わせる。
+func trimEpoch(v string) string {
+	for _, p := range []string{"(none):", "0:"} {
+		if s, ok := strings.CutPrefix(v, p); ok {
+			return s
+		}
+	}
+	return v
+}
+
+// dnfInstalled は、name.arch から、入っている版の一覧(kernel などは複数)を返す。
+func dnfInstalled(ctx context.Context, sys System) (map[string][]string, error) {
+	res, err := sys.Run(ctx, "rpm", "-qa", "--qf", "%{NAME}.%{ARCH} %{EPOCH}:%{VERSION}-%{RELEASE}\n")
+	if err != nil {
+		return nil, fmt.Errorf("rpm を実行できない: %w", err)
+	}
+	if res.Code != 0 {
+		return nil, commandError("rpm -qa", res)
+	}
+	m := map[string][]string{}
+	for line := range strings.SplitSeq(res.Stdout, "\n") {
+		key, ver, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if !ok {
+			continue
+		}
+		m[key] = append(m[key], trimEpoch(ver))
+	}
+	for k := range m {
+		sort.Strings(m[k])
+	}
+	return m, nil
+}
+
+// dnfSecurity は、セキュリティの更新があるパッケージ(name.arch)の集合を返す。
+// アドバイザリの版と check-update の版は違うことがある(新しい版が出ている)ので、版では比べない。
+func dnfSecurity(ctx context.Context, sys System) (map[string]bool, error) {
+	res, err := sys.Run(ctx, "dnf", "-q", "-C", "updateinfo", "list", "--security", "--available")
+	if err != nil {
+		return nil, fmt.Errorf("dnf updateinfo を実行できない: %w", err)
+	}
+	if res.Code != 0 {
+		return nil, commandError("dnf updateinfo", res)
+	}
+	set := map[string]bool{}
+	for line := range strings.SplitSeq(res.Stdout, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		if key, ok := nevraKey(fields[len(fields)-1]); ok {
+			set[key] = true
+		}
+	}
+	return set, nil
+}
+
+// nevraKey は、name-[epoch:]version-release.arch から name.arch を取り出す。
+func nevraKey(nevra string) (string, bool) {
+	dot := strings.LastIndex(nevra, ".")
+	if dot < 0 {
+		return "", false
+	}
+	nvr, arch := nevra[:dot], nevra[dot+1:]
+	r := strings.LastIndex(nvr, "-")
+	if r < 0 {
+		return "", false
+	}
+	v := strings.LastIndex(nvr[:r], "-")
+	if v <= 0 {
+		return "", false
+	}
+	return nvr[:v] + "." + arch, true
+}
+
+// dnfCheckedAt は、システムのキャッシュの repomd.xml のうち、最新の時刻。
+// dnf-makecache.timer はメタデータの期限(既定 24 時間)が切れたリポジトリだけを取り直すので、
+// 動いていればどれかが 24 時間ほどの間隔で新しくなる。
+func dnfCheckedAt(sys System) *string {
+	files, _ := filepath.Glob(filepath.Join(sys.Root, "var/cache/dnf/*/repodata/repomd.xml"))
+	var newest time.Time
+	for _, f := range files {
+		if info, err := os.Stat(f); err == nil && info.ModTime().After(newest) {
+			newest = info.ModTime()
+		}
+	}
+	if newest.IsZero() {
+		return nil
+	}
+	s := newest.UTC().Format(time.RFC3339)
+	return &s
 }
 
 // --- 共通 ---

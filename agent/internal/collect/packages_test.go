@@ -150,3 +150,141 @@ func TestAptCheckedAt(t *testing.T) {
 		t.Errorf("何も無ければ nil: %v", *got)
 	}
 }
+
+// fakeDnf は、dnf と rpm の出力を testdata から返す。
+func fakeDnf(t *testing.T, checkCode int, updateinfo Output) (System, *[]string) {
+	t.Helper()
+	read := func(name string) string {
+		b, err := os.ReadFile(filepath.Join("testdata/dnf", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	var calls []string
+	root := t.TempDir()
+	touch(t, filepath.Join(root, "var/cache/dnf/baseos-abc/repodata/repomd.xml"), time.Date(2026, 12, 17, 12, 39, 0, 0, time.UTC))
+	touch(t, filepath.Join(root, "var/cache/dnf/rocm-def/repodata/repomd.xml"), time.Date(2025, 9, 20, 0, 0, 0, 0, time.UTC))
+	return System{Root: root, Run: func(_ context.Context, name string, args ...string) (Output, error) {
+		cmd := name + " " + strings.Join(args, " ")
+		calls = append(calls, cmd)
+		switch cmd {
+		case "dnf -q -C check-update":
+			return Output{Stdout: read("check-update.txt"), Code: checkCode}, nil
+		case "dnf -q -C updateinfo list --security --available":
+			return updateinfo, nil
+		case "rpm -qa --qf %{NAME}.%{ARCH} %{EPOCH}:%{VERSION}-%{RELEASE}\n":
+			return Output{Stdout: read("rpm-qa.txt")}, nil
+		}
+		return Output{}, errors.New("unexpected command: " + cmd)
+	}}, &calls
+}
+
+func securityInfo(t *testing.T) Output {
+	b, err := os.ReadFile("testdata/dnf/updateinfo-security.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Output{Stdout: string(b)}
+}
+
+func TestDnfPackages(t *testing.T) {
+	sys, calls := fakeDnf(t, 100, securityInfo(t))
+	p, err := Packages(context.Background(), sys, "dnf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range *calls {
+		if strings.HasPrefix(c, "dnf ") && !strings.Contains(c, " -C ") {
+			t.Errorf("dnf は -C で呼ぶ(ネットワークから取り直さない): %s", c)
+		}
+	}
+	if p.Manager != "dnf" || p.CheckedAt == nil || *p.CheckedAt != "2026-12-17T12:39:00Z" {
+		t.Errorf("manager = %q, checked_at = %v", p.Manager, p.CheckedAt)
+	}
+	want := map[string][3]string{ // name.arch: current, candidate, security
+		"apptainer.x86_64":   {"1.5.3-1.el9", "1.6.0-1.el9", "false"},
+		"cups.x86_64":        {"1:2.3.3op2-41.el9_9", "1:2.3.3op2-42.el9_9", "true"},
+		"cups-client.x86_64": {"1:2.3.3op2-41.el9_9", "1:2.3.3op2-42.el9_9", "true"},
+		// アドバイザリの版(.2)より新しい版(.3)が出ていても、セキュリティの更新として数える
+		"glibc.x86_64": {"2.34-290.el9_9.1", "2.34-290.el9_9.3", "true"},
+		// 同じ名前でも arch が違えば別。i686 はアドバイザリに無い
+		"glibc.i686":    {"2.34-290.el9_9", "2.34-290.el9_9.3", "false"},
+		"kernel.x86_64": {"5.14.0-570.12.1.el9_6 / 5.14.0-611.3.1.el9_7", "5.14.0-611.5.1.el9_7", "true"},
+		"python3-a-very-long-package-name-that-wraps-the-column.noarch": {"1.2.2-1.el9", "1.2.3-4.el9", "false"},
+		"newpkg.noarch": {"", "1.0-1.el9", "false"}, // 入っていない(新しい依存)
+	}
+	if len(p.Upgradable) != len(want) {
+		names := []string{}
+		for _, u := range p.Upgradable {
+			names = append(names, u.Name)
+		}
+		t.Fatalf("件数 = %d, want %d: %v", len(p.Upgradable), len(want), names)
+	}
+	for _, u := range p.Upgradable {
+		w, ok := want[u.Name]
+		sec := "nil"
+		if u.Security != nil {
+			sec = map[bool]string{true: "true", false: "false"}[*u.Security]
+		}
+		if !ok || u.Current != w[0] || u.Candidate != w[1] || sec != w[2] {
+			t.Errorf("%s = {%q %q %s}, want %q", u.Name, u.Current, u.Candidate, sec, w)
+		}
+	}
+}
+
+func TestDnfNoUpdates(t *testing.T) {
+	sys, calls := fakeDnf(t, 0, securityInfo(t))
+	sys.Run = func(_ context.Context, name string, args ...string) (Output, error) {
+		*calls = append(*calls, name)
+		return Output{Stdout: "\n"}, nil
+	}
+	p, err := Packages(context.Background(), sys, "dnf")
+	if err != nil || p.Upgradable == nil || len(p.Upgradable) != 0 {
+		t.Fatalf("p = %+v, err = %v", p, err)
+	}
+	if len(*calls) != 1 {
+		t.Errorf("更新が無ければ rpm と updateinfo は呼ばない: %v", *calls)
+	}
+}
+
+func TestDnfUpdateinfoFailureKeepsListWithUnknownSecurity(t *testing.T) {
+	sys, _ := fakeDnf(t, 100, Output{Code: 1, Stderr: "Error: Cache-only enabled but no cache for 'epel'"})
+	p, err := Packages(context.Background(), sys, "dnf")
+	if err == nil || !IsPartial(err) || !strings.Contains(err.Error(), "Cache-only") {
+		t.Fatalf("err = %v, want 一部だけの失敗", err)
+	}
+	if p == nil || len(p.Upgradable) == 0 {
+		t.Fatal("一覧は返す")
+	}
+	for _, u := range p.Upgradable {
+		if u.Security != nil {
+			t.Errorf("%s の security は null のはず", u.Name)
+		}
+	}
+}
+
+func TestDnfCheckUpdateFailure(t *testing.T) {
+	sys, _ := fakeDnf(t, 1, securityInfo(t))
+	p, err := Packages(context.Background(), sys, "dnf")
+	if p != nil || err == nil || IsPartial(err) {
+		t.Errorf("終了コード 1 は失敗: p = %v, err = %v", p, err)
+	}
+}
+
+func TestNevraKey(t *testing.T) {
+	cases := map[string]string{
+		"cups-1:2.3.3op2-42.el9_9.x86_64":            "cups.x86_64",
+		"cups-filesystem-1:2.3.3op2-42.el9_9.noarch": "cups-filesystem.noarch",
+		"glibc-2.34-290.el9_9.2.x86_64":              "glibc.x86_64",
+		"python3-perf-5.14.0-611.5.1.el9_7.x86_64":   "python3-perf.x86_64",
+	}
+	for in, want := range cases {
+		if got, ok := nevraKey(in); !ok || got != want {
+			t.Errorf("nevraKey(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if _, ok := nevraKey("garbage"); ok {
+		t.Error("読めない文字列は false")
+	}
+}

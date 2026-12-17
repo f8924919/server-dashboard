@@ -42,6 +42,10 @@ func collectPackages(ctx context.Context, sys collect.System, manager string) (p
 		return payload.PackagesField{}, nil
 	}
 	pk, err := collect.Packages(ctx, sys, manager)
+	if err != nil && collect.IsPartial(err) {
+		// 一覧は送り、判定できなかったことだけを errors に書く。
+		return payload.PackagesField{Present: true, Value: pk}, []payload.CollectError{{Source: manager, Message: err.Error()}}
+	}
 	if err != nil {
 		return payload.PackagesField{Present: true}, []payload.CollectError{{Source: manager, Message: err.Error()}}
 	}
