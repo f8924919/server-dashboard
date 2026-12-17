@@ -1,1 +1,24 @@
 # server-dashboard
+
+複数のサーバーの状態と、OS パッケージやコンテナの更新情報を 1 画面で見るための、閲覧専用のダッシュボードです。
+
+- **Worker**: Cloudflare Workers(TypeScript、Hono、React SPA、D1)
+- **エージェント**: 各サーバーで動く Go のバイナリ。状態を Worker へ定期的に送ります
+- **アクセス制御**: Cloudflare Access(画面はログイン、エージェントは Service Token)
+
+現在は設計の段階で、コードはまだありません。
+
+## 文書
+
+| 文書 | 内容 |
+|---|---|
+| [docs/spec/requirements.md](docs/spec/requirements.md) | 要件と範囲 |
+| [docs/spec/screens.md](docs/spec/screens.md) | 画面 |
+| [docs/spec/ingest-api.md](docs/spec/ingest-api.md) | エージェントと Worker の間の API |
+| [docs/arch.md](docs/arch.md) | 構成と技術の選択 |
+| [docs/workflow.md](docs/workflow.md) | 開発、デプロイ、リリースの流れ |
+| [docs/quality.md](docs/quality.md) | 品質の方針(Claude Code が常に読みます) |
+
+## 開発
+
+Claude Code を使って開発します。進め方は [CLAUDE.md](CLAUDE.md) にあります。

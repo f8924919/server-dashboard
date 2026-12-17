@@ -1,0 +1,78 @@
+# 設計
+
+仕様は `docs/spec/`。ここには、それを実現する構成と、技術の選択の理由を書く。
+
+## 構成
+
+```
+[サーバー]                                 [Cloudflare]
+ agent (Go, systemd timer)  ── HTTPS ──▶  Access ──▶ Worker (Hono)
+   apt / docker / /proc       Service Token          ├─ /api/ingest   取り込み
+                                                     ├─ /api/*        画面用 API
+[ブラウザ] ── Access のログイン ──────────▶           ├─ 静的ファイル (React SPA)
+                                                     ├─ Cron          Stale 判定、レジストリ照合、古い履歴の削除
+                                                     └─ D1
+```
+
+- データはエージェントから送る(push)。サーバー側で受信用のポートを開けない。
+- 1 つの Worker で、API と SPA の配信と Cron を受け持つ。
+
+## 技術
+
+| 層 | 選択 | 理由 |
+|---|---|---|
+| 実行環境 | Cloudflare Workers | Access と同じ基盤。無料枠で足りる |
+| 言語 | TypeScript(strict) | Workers の標準 |
+| ルーティング | Hono | 軽い。Access の JWT 検証をミドルウェアにできる |
+| 画面 | React + Vite(`@cloudflare/vite-plugin`、Workers Static Assets) | 絞り込みや定期の再取得がある画面に向く。1 回のデプロイで API と一緒に出せる |
+| データ取得 | TanStack Query | 60 秒ごとの再取得、失敗時に前回の値を残す、が標準でできる |
+| DB | D1 + Drizzle ORM | SQLite で足りる規模。Drizzle で型とマイグレーションを管理する |
+| 入力の検証 | zod | 取り込みの payload を、境界で厳密に検証する |
+| JWT 検証 | jose | Access の公開鍵(JWKS)で検証する |
+| テスト | Vitest + `@cloudflare/vitest-pool-workers` | workerd とローカルの D1 で実際に動かせる |
+| lint / format(TS) | Biome、tsc | 1 つのツールで lint と format を行う |
+| エージェント | Go。単一のバイナリ、amd64 と arm64 | 依存なしで配れる。systemd timer で動かす |
+| lint / format(Go) | gofmt、go vet、golangci-lint | Go の標準的な組み合わせ |
+| エージェントの配布 | GoReleaser で GitHub Releases | タグを付けるだけで各アーキテクチャのバイナリを出せる |
+
+lint と format は、ツールだけ最初に決め、既定のルールで始める。個々のルールは、開発の中で引っかかったところで調整する。途中から導入すると、全ファイルが書き換わる差分が出るため、最初の雛形で入れる。
+
+## ディレクトリ(予定)
+
+```
+web/            Worker と SPA(pnpm)
+  src/worker/   Hono、API、Cron
+  src/client/   React
+  migrations/   D1 のマイグレーション
+agent/          Go のエージェント
+fixtures/       Worker と agent が共有する、取り込み API の例
+docs/
+```
+
+## データ(D1、案)
+
+| 表 | 内容 |
+|---|---|
+| `servers` | id、表示名、Service Token の Client ID、有効か、登録日時 |
+| `snapshots` | サーバーごとの最新の状態(payload の正規化した値)、受信日時。1 サーバー 1 行 |
+| `metrics` | 受信ごとのリソースの値(CPU、メモリ、ディスク)。7 日で消す |
+| `package_updates` | サーバーごとの更新できるパッケージ |
+| `containers` | サーバーごとのコンテナと、イメージの digest |
+| `image_checks` | イメージ(名前:タグ)ごとの、レジストリの digest、確認日時、判定不能の理由 |
+| `audit_log` | 設定の変更(将来は操作)の記録。誰が、いつ、何を |
+
+## 認証
+
+- 画面と API: Access のアプリでホスト名全体を保護する。Worker は、すべての要求で `Cf-Access-Jwt-Assertion` を検証する(署名、`aud`、発行元、期限)。検証できなければ `401`。
+- 取り込み: サーバーごとに Service Token を作る。Access のポリシーで、`/api/ingest` を Service Auth で通す。Worker は、JWT の Service Token の識別子で `servers` を引く。
+- `workers.dev` の経路とプレビュー URL は無効にする。
+- Access の `aud` とチームのドメインは、`wrangler` の Secrets / vars に置き、リポジトリに書かない。
+- ローカルの開発では、テスト用の鍵で署名した JWT を使う。検証を飛ばす設定は作らない。
+
+## 将来の拡張に備えた点
+
+- **サーバーへの操作**: Worker からサーバーへ接続しない。エージェントが取り込みの応答の `commands` を受け取って実行する形にする(受信用のポートが要らない)。MVP では `commands` は常に空で、エージェントも読まない。
+- **権限**: 利用者の役割(`viewer`、`operator`)を判定する箇所を 1 か所にまとめる。MVP は全員 `viewer`。
+- **記録**: 設定の変更を `audit_log` に残す。操作を足すとき、同じ表に残す。
+- **取り込み API の版**: `schema_version` を持ち、Worker は現在と 1 つ前を受け付ける。
+- **収集する項目の追加**: エージェントの収集を、種類ごと(host、resources、packages、containers)に分け、足しやすくする。
