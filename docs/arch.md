@@ -24,16 +24,20 @@
 | 実行環境 | Cloudflare Workers | Access と同じ基盤。無料枠で足りる |
 | 言語 | TypeScript(strict) | Workers の標準 |
 | ルーティング | Hono | 軽い。Access の JWT 検証をミドルウェアにできる |
-| 画面 | React + Vite(`@cloudflare/vite-plugin`、Workers Static Assets) | 絞り込みや定期の再取得がある画面に向く。1 回のデプロイで API と一緒に出せる |
+| 画面 | React + Vite(`@cloudflare/vite-plugin` 1.x、Workers Static Assets) | 絞り込みや定期の再取得がある画面に向く。1 回のデプロイで API と一緒に出せる |
 | データ取得 | TanStack Query | 60 秒ごとの再取得、失敗時に前回の値を残す、が標準でできる |
 | DB | D1 + Drizzle ORM | SQLite で足りる規模。Drizzle で型とマイグレーションを管理する |
 | 入力の検証 | zod | 取り込みの payload を、境界で厳密に検証する |
 | JWT 検証 | jose | Access の公開鍵(JWKS)で検証する |
-| テスト | Vitest + `@cloudflare/vitest-pool-workers` | workerd とローカルの D1 で実際に動かせる |
+| テスト | Vitest + `@cloudflare/vitest-plugin`(旧 `@cloudflare/vitest-pool-workers`) | workerd とローカルの D1 で実際に動かせる |
 | lint / format(TS) | Biome、tsc | 1 つのツールで lint と format を行う |
 | エージェント | Go。単一のバイナリ、amd64 と arm64 | 依存なしで配れる。systemd timer で動かす |
 | lint / format(Go) | gofmt、go vet、golangci-lint | Go の標準的な組み合わせ |
 | エージェントの配布 | GoReleaser で GitHub Releases | タグを付けるだけで各アーキテクチャのバイナリを出せる |
+
+Cloudflare の設定は `wrangler.jsonc` に書き、`wrangler` でデプロイする。`@cloudflare/vite-plugin` の 2.x(2026-12 公開)は `wrangler.jsonc` を読まず、新しい `cf` CLI 向けの `cloudflare.config.ts` を求めるので、1.x に留めている(Dependabot もメジャー更新を出さない)。移行するかは、`cf` CLI と 2.x が落ち着いてから決める。
+
+D1、Drizzle、zod、jose は、使う段階(認証、取り込み API)で足す。
 
 lint と format は、ツールだけ最初に決め、既定のルールで始める。個々のルールは、開発の中で引っかかったところで調整する。途中から導入すると、全ファイルが書き換わる差分が出るため、最初の雛形で入れる。
 

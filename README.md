@@ -6,7 +6,7 @@
 - **エージェント**: 各サーバーで動く Go のバイナリ。状態を Worker へ定期的に送ります
 - **アクセス制御**: Cloudflare Access(画面はログイン、エージェントは Service Token)
 
-現在は設計の段階で、コードはまだありません。
+現在は雛形の段階です(`/api/health` と、準備中の画面だけがあります)。
 
 ## 文書
 
@@ -22,3 +22,11 @@
 ## 開発
 
 Claude Code を使って開発します。進め方は [CLAUDE.md](CLAUDE.md) にあります。
+
+必要なもの: Node.js 22 以上、pnpm 10、Go 1.24 以上、golangci-lint 2。
+
+```bash
+cd web && pnpm install && pnpm dev   # 開発サーバー
+cd web && pnpm check                 # lint、型、テスト、ビルド、デプロイの dry-run
+cd agent && go test ./...            # エージェントのテスト
+```
