@@ -213,6 +213,8 @@ func TestDnfPackages(t *testing.T) {
 		"kernel.x86_64": {"5.14.0-570.12.1.el9_6 / 5.14.0-611.3.1.el9_7", "5.14.0-611.5.1.el9_7", "true"},
 		"python3-a-very-long-package-name-that-wraps-the-column.noarch": {"1.2.2-1.el9", "1.2.3-4.el9", "false"},
 		"newpkg.noarch": {"", "1.0-1.el9", "false"}, // 入っていない(新しい依存)
+		// 2 つのリポジトリから同じ版が出ても 1 件にする
+		"podman.x86_64": {"6:5.8.5-5.el9_9", "6:5.8.5-6.el9_9", "false"},
 	}
 	if len(p.Upgradable) != len(want) {
 		names := []string{}

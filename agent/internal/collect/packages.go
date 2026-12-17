@@ -168,7 +168,8 @@ func IsPartial(err error) bool {
 // parseDnfCheckUpdate は、check-update の出力を読む。Name には name.arch を入れる(呼び出し側で直す)。
 func parseDnfCheckUpdate(out string) ([]payload.PackageUpdate, error) {
 	ups := []payload.PackageUpdate{}
-	var pending string // 名前が長くて折り返された行
+	seen := map[string]bool{} // 同じ版が複数のリポジトリから出る(実機で podman が appstream と baseos から出た)
+	var pending string        // 名前が長くて折り返された行
 	for line := range strings.SplitSeq(out, "\n") {
 		if strings.HasPrefix(line, "Obsoleting Packages") {
 			break // 以降は置き換えの一覧で、上に同じパッケージが出ている
@@ -185,7 +186,10 @@ func parseDnfCheckUpdate(out string) ([]payload.PackageUpdate, error) {
 			pending = fields[0]
 			continue
 		case len(fields) == 3 && strings.Contains(fields[0], "."):
-			ups = append(ups, payload.PackageUpdate{Name: fields[0], Candidate: fields[1]})
+			if key := fields[0] + " " + fields[1]; !seen[key] {
+				seen[key] = true
+				ups = append(ups, payload.PackageUpdate{Name: fields[0], Candidate: fields[1]})
+			}
 		case strings.HasPrefix(line, "Security:"):
 			continue // 入れたままのセキュリティ更新の知らせ。一覧ではない
 		default:

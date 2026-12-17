@@ -129,8 +129,10 @@ export function PackagesSection({
 										</td>
 									</tr>
 								) : (
-									data.upgradable.map((u) => (
-										<tr key={`${u.name} ${u.candidate}`}>
+									data.upgradable.map((u, i) => (
+										// 送られた一覧に同じ項目が重なっていても表示が崩れないよう、位置も鍵に入れる。
+										// biome-ignore lint/suspicious/noArrayIndexKey: 並びは API が決めて固定
+										<tr key={`${i} ${u.name} ${u.candidate}`}>
 											<td className="mono">{u.name}</td>
 											<td className="mono">{u.current || "—"}</td>
 											<td className="mono">{u.candidate}</td>
