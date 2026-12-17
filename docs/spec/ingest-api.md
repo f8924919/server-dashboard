@@ -76,7 +76,7 @@ Content-Type: application/json
   - `podman`: MVP では `supported: false`、`items: []`。画面は「未対応」と表示する。
   - `none`: `supported: false`、`items: []`。画面は「コンテナなし」と表示する。
 - `packages.manager` は `apt` か `dnf`。エージェントは自動で判定せず、設定の `package_manager`(`apt`、`dnf`、`none`)に従う。`none` なら `packages` を省略する。
-- エージェントはパッケージ情報を自分では更新しない(`apt update` や `dnf makecache` には root が要るため)。OS の定期更新(Ubuntu の `apt-daily.timer`、dnf 系の `dnf-makecache.timer`)が作ったキャッシュを読むだけ。`checked_at` は、そのキャッシュが最後に更新された時刻。分からなければ `null`。何を時刻とするか(ファイルの mtime か、定期更新の印のファイルか)は、実機で確かめて決める。
+- エージェントはパッケージ情報を自分では更新しない(`apt update` や `dnf makecache` には root が要るため)。OS の定期更新(Ubuntu の `apt-daily.timer`、dnf 系の `dnf-makecache.timer`)が作ったキャッシュを読むだけ。`checked_at` は、そのキャッシュが最後に更新された時刻。分からなければ `null`。apt では、`apt update` の成功で触られる `/var/lib/apt/periodic/update-success-stamp` の時刻。無ければ `/var/lib/apt/lists/` の Release ファイルの最新の時刻(apt はこれをリポジトリの公開時刻に合わせるので、取得した時刻より古く出る)。dnf では、実機で確かめて決める。
 - パッケージの収集全体に 60 秒の締め切りを設ける。超えたら `packages: null` にして、`host` と `resources` は送る(systemd の `TimeoutStartSec` の中で終わるように)。
 - `upgradable` の各項目は `{ "name", "current", "candidate", "security" }`。`security` は、apt では取得元が `-security` のリポジトリか、dnf では `dnf updateinfo` でセキュリティの更新に挙がっているかで決める。判定できなければ `null`。
 - `reboot_required` は、Ubuntu では `/var/run/reboot-required` の有無、dnf の系統では `needs-restarting -r` の結果。単体の `needs-restarting`(dnf-utils)が無ければ、dnf のプラグイン版 `dnf needs-restarting -r`(dnf-plugins-core)を使う。文言を英語に固定するため `LC_ALL=C` で実行する(日本語のロケールでは文言が日本語になる)。`needs-restarting` はエラーのときも終了コード 1 を返すので、終了コードと標準出力の文言(「Reboot is required」/「Reboot should not be necessary」)の両方が合うときだけ `true`/`false` にする。それ以外は `null`。

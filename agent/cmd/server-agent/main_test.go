@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,7 +79,7 @@ func TestPayloadMatchesFixtures(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.runtime, func(t *testing.T) {
-			p := build(config.Config{ContainerRuntime: c.runtime}, sampleResult(), time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC))
+			p := build(config.Config{ContainerRuntime: c.runtime}, sampleResult(), payload.PackagesField{}, time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC))
 			if err := payload.Validate(&p); err != nil {
 				t.Fatal(err)
 			}
@@ -98,7 +100,7 @@ func TestPayloadMatchesFixtures(t *testing.T) {
 
 // fixture 自体が、エージェントの制限(Worker と同じ値)に収まっていること。
 func TestFixturesPassAgentValidation(t *testing.T) {
-	for _, name := range []string{"host-only.json", "podman-unsupported.json", "runtime-none.json", "failures.json"} {
+	for _, name := range []string{"host-only.json", "podman-unsupported.json", "runtime-none.json", "failures.json", "full.json"} {
 		t.Run(name, func(t *testing.T) {
 			b, err := os.ReadFile(filepath.Join(fixtures, name))
 			if err != nil {
@@ -117,8 +119,70 @@ func TestFixturesPassAgentValidation(t *testing.T) {
 
 func TestBuildCollectedAtIsUTC(t *testing.T) {
 	jst := time.FixedZone("JST", 9*60*60)
-	p := build(config.Config{ContainerRuntime: "none"}, sampleResult(), time.Date(2026, 12, 17, 12, 0, 0, 0, jst))
+	p := build(config.Config{ContainerRuntime: "none"}, sampleResult(), payload.PackagesField{}, time.Date(2026, 12, 17, 12, 0, 0, 0, jst))
 	if p.CollectedAt != "2026-12-17T03:00:00Z" {
 		t.Errorf("collected_at = %q", p.CollectedAt)
+	}
+}
+
+// packages の 3 通りが、fixture の packages と同じ形で出ること。
+func TestPackagesMatchFixtures(t *testing.T) {
+	sec, no := true, false
+	checked := "2026-12-17T02:00:00Z"
+	list := payload.PackagesField{Present: true, Value: &payload.Packages{
+		Manager: "apt", CheckedAt: &checked,
+		Upgradable: []payload.PackageUpdate{{Name: "openssl", Current: "1", Candidate: "2", Security: &sec}, {Name: "curl", Current: "1", Candidate: "2", Security: &no}},
+	}}
+	cases := []struct {
+		name    string
+		field   payload.PackagesField
+		fixture string
+	}{
+		{"一覧", list, "full.json"},
+		{"取得失敗", payload.PackagesField{Present: true}, "failures.json"},
+		{"省略", payload.PackagesField{}, "host-only.json"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := build(config.Config{ContainerRuntime: "docker"}, sampleResult(), c.field, time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC))
+			if err := payload.Validate(&p); err != nil {
+				t.Fatal(err)
+			}
+			got, err := json.Marshal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := os.ReadFile(filepath.Join(fixtures, c.fixture))
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := decode(t, got).(map[string]any)
+			w := decode(t, want).(map[string]any)
+			gv, gok := g["packages"]
+			wv, wok := w["packages"]
+			if gok != wok || shape(gv) != shape(wv) {
+				t.Errorf("packages の形が違う\n got: %v %s\nwant: %v %s", gok, shape(gv), wok, shape(wv))
+			}
+		})
+	}
+}
+
+func TestCollectPackagesNoneOmits(t *testing.T) {
+	f, errs := collectPackages(context.Background(), collect.System{}, "none")
+	if f.Present || errs != nil {
+		t.Errorf("none なら省略: %+v %v", f, errs)
+	}
+}
+
+func TestCollectPackagesFailureSendsNullWithReason(t *testing.T) {
+	sys := collect.System{Root: t.TempDir(), Run: func(context.Context, string, ...string) (collect.Output, error) {
+		return collect.Output{Code: 100, Stderr: "E: Could not open lock file"}, nil
+	}}
+	f, errs := collectPackages(context.Background(), sys, "apt")
+	if !f.Present || f.Value != nil {
+		t.Errorf("取得失敗なら null: %+v", f)
+	}
+	if len(errs) != 1 || errs[0].Source != "apt" || !strings.Contains(errs[0].Message, "Could not open lock file") {
+		t.Errorf("errors = %+v", errs)
 	}
 }

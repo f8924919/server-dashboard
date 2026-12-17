@@ -50,8 +50,8 @@ func fakeSystem(t *testing.T, name string) (System, *[]string) {
 			statfsCalls = append(statfsCalls, path)
 			return 1000, 250, nil
 		},
-		Run: func(context.Context, string, ...string) (string, int, error) {
-			return "", -1, errors.New("not configured")
+		Run: func(context.Context, string, ...string) (Output, error) {
+			return Output{}, errors.New("not configured")
 		},
 		Sleep: func(time.Duration) {
 			b, err := os.ReadFile(filepath.Join(proc, "stat.2"))
@@ -68,11 +68,11 @@ func fakeSystem(t *testing.T, name string) (System, *[]string) {
 }
 
 func withNeedsRestarting(sys System, out string, code int, err error) System {
-	sys.Run = func(_ context.Context, name string, args ...string) (string, int, error) {
+	sys.Run = func(_ context.Context, name string, args ...string) (Output, error) {
 		if name != "needs-restarting" || strings.Join(args, " ") != "-r" {
-			return "", -1, errors.New("unexpected command: " + name)
+			return Output{}, errors.New("unexpected command: " + name)
 		}
-		return out, code, err
+		return Output{Stdout: out, Code: code}, err
 	}
 	return sys
 }
@@ -256,13 +256,13 @@ const outNotNeededJa = "起動以降にアップデートされたコアライ�
 func TestNeedsRestartingFallsBackToDnfPlugin(t *testing.T) {
 	sys, _ := fakeSystem(t, "alma")
 	var calls []string
-	sys.Run = func(_ context.Context, name string, args ...string) (string, int, error) {
+	sys.Run = func(_ context.Context, name string, args ...string) (Output, error) {
 		calls = append(calls, name+" "+strings.Join(args, " "))
 		switch name + " " + strings.Join(args, " ") {
 		case "dnf needs-restarting -r":
-			return outNotNeeded, 0, nil
+			return Output{Stdout: outNotNeeded}, nil
 		default:
-			return "", -1, fmt.Errorf("exec: %q: %w", name, exec.ErrNotFound)
+			return Output{}, fmt.Errorf("exec: %q: %w", name, exec.ErrNotFound)
 		}
 	}
 	r, err := Collect(context.Background(), sys)
@@ -280,9 +280,9 @@ func TestNeedsRestartingFallsBackToDnfPlugin(t *testing.T) {
 func TestNeedsRestartingOtherErrorDoesNotFallBack(t *testing.T) {
 	sys, _ := fakeSystem(t, "alma")
 	var calls int
-	sys.Run = func(context.Context, string, ...string) (string, int, error) {
+	sys.Run = func(context.Context, string, ...string) (Output, error) {
 		calls++
-		return "", -1, errors.New("permission denied")
+		return Output{}, errors.New("permission denied")
 	}
 	r, err := Collect(context.Background(), sys)
 	if err != nil {
@@ -310,18 +310,53 @@ func TestRunForcesCLocale(t *testing.T) {
 	t.Setenv("LANG", "ja_JP.UTF-8")
 	t.Setenv("LC_ALL", "ja_JP.UTF-8")
 	t.Setenv("LC_MESSAGES", "ja_JP.UTF-8")
-	out, code, err := run(context.Background(), "sh", "-c", `printf '%s|%s|%s' "$LC_ALL" "$LANG" "$LC_MESSAGES"`)
-	if err != nil || code != 0 {
-		t.Fatalf("code = %d, err = %v", code, err)
+	res, err := run(context.Background(), "sh", "-c", `printf '%s|%s|%s' "$LC_ALL" "$LANG" "$LC_MESSAGES"`)
+	if err != nil || res.Code != 0 {
+		t.Fatalf("code = %d, err = %v", res.Code, err)
 	}
-	if out != "C|C|" {
-		t.Errorf("env = %q, want C|C|", out)
+	if res.Stdout != "C|C|" {
+		t.Errorf("env = %q, want C|C|", res.Stdout)
+	}
+}
+
+func TestRunKeepsStderrAndExitCode(t *testing.T) {
+	res, err := run(context.Background(), "sh", "-c", `echo out; echo "E: boom" >&2; exit 3`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Code != 3 || res.Stdout != "out\n" || FirstLine(res.Stderr) != "E: boom" {
+		t.Errorf("res = %+v", res)
+	}
+}
+
+func TestRunReportsDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err := run(ctx, "sleep", "5")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v, want DeadlineExceeded", err)
 	}
 }
 
 func TestRunReportsNotFound(t *testing.T) {
-	_, _, err := run(context.Background(), "server-agent-no-such-command")
+	_, err := run(context.Background(), "server-agent-no-such-command")
 	if !errors.Is(err, exec.ErrNotFound) {
 		t.Errorf("err = %v, want exec.ErrNotFound", err)
+	}
+}
+
+func TestStatfsWithinTimesOut(t *testing.T) {
+	block := make(chan struct{})
+	defer close(block)
+	f := statfsWithin(20*time.Millisecond, func(string) (uint64, uint64, error) {
+		<-block
+		return 1, 1, nil
+	})
+	if _, _, err := f("/"); err == nil || !strings.Contains(err.Error(), "終わらなかった") {
+		t.Errorf("err = %v", err)
+	}
+	ok := statfsWithin(time.Second, func(string) (uint64, uint64, error) { return 10, 4, nil })
+	if total, used, err := ok("/"); err != nil || total != 10 || used != 4 {
+		t.Errorf("= %d %d %v", total, used, err)
 	}
 }

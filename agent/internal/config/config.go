@@ -19,6 +19,8 @@ type Config struct {
 	ClientSecret string `json:"client_secret"`
 	// ContainerRuntime は docker、podman、none のどれか。自動では判定しない。
 	ContainerRuntime string `json:"container_runtime"`
+	// PackageManager は apt、dnf、none のどれか。自動では判定しない。none なら packages を送らない。
+	PackageManager string `json:"package_manager"`
 }
 
 // Load は、設定を読む。send が true なら、送信に要る項目と、ファイルの権限も確かめる。
@@ -50,6 +52,11 @@ func (c Config) validate(send bool) error {
 	case "docker", "podman", "none":
 	default:
 		errs = append(errs, fmt.Errorf("container_runtime は docker、podman、none のどれか(%q)", c.ContainerRuntime))
+	}
+	switch c.PackageManager {
+	case "apt", "dnf", "none":
+	default:
+		errs = append(errs, fmt.Errorf("package_manager は apt、dnf、none のどれか(%q)", c.PackageManager))
 	}
 	if send {
 		u, err := url.Parse(c.Endpoint)

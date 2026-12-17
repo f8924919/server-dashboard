@@ -9,6 +9,38 @@ export type DiskUsage = {
 };
 export type CollectError = { source: string; message: string };
 
+export type PackageUpdate = {
+	name: string;
+	current: string;
+	candidate: string;
+	/** null は判定できなかった。 */
+	security: boolean | null;
+};
+
+/** ok: 今回集めた。failed: 今回は取得失敗。not_collected: エージェントが集めていない。 */
+export type PackagesState = "ok" | "failed" | "not_collected";
+
+export type PackagesData = {
+	manager: "apt" | "dnf";
+	/** OS のパッケージ情報が最後に更新された時刻(サーバーの判断)。 */
+	checked_at: string | null;
+	/** この一覧を受け取った時刻。failed のときは前回の時刻。 */
+	received_at: string;
+	count: number;
+	security_count: number;
+};
+
+export type PackagesSummary = {
+	state: PackagesState;
+	/** ok なら今回の値、failed なら前回の値。無ければ null。 */
+	data: PackagesData | null;
+};
+
+export type PackagesDetail = {
+	state: PackagesState;
+	data: (PackagesData & { upgradable: PackageUpdate[] }) | null;
+};
+
 export type SnapshotSummary = {
 	/** Worker が受け取った時刻。最終受信と Stale の判定に使う。 */
 	received_at: string;
@@ -28,6 +60,7 @@ export type SnapshotSummary = {
 	/** 最も使っているマウントの使用率(0〜1)。ディスクが無ければ null。 */
 	disk_used_max_ratio: number | null;
 	error_count: number;
+	packages: PackagesSummary;
 };
 
 export type ServerSummary = {
@@ -48,7 +81,11 @@ export type ServerDetailResponse = {
 	stale_after_sec: number;
 	server: ServerSummary & {
 		snapshot:
-			| (SnapshotSummary & { disks: DiskUsage[]; errors: CollectError[] })
+			| (Omit<SnapshotSummary, "packages"> & {
+					disks: DiskUsage[];
+					errors: CollectError[];
+					packages: PackagesDetail;
+			  })
 			| null;
 	};
 };

@@ -47,7 +47,7 @@ const packageUpdate = z.object({
 	security: z.boolean().nullable(),
 });
 
-const packages = z.object({
+export const packages = z.object({
 	manager: z.enum(["apt", "dnf"]),
 	checked_at: timestamp.nullable(),
 	upgradable: z.array(packageUpdate).max(LIMITS.upgradable),

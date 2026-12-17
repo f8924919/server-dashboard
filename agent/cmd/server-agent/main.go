@@ -35,14 +35,28 @@ func main() {
 	}
 }
 
+// collectPackages は、設定に従ってパッケージを集める。none なら省略(集めていない)。
+// 失敗しても host と resources は送るので、packages を null にして errors に理由を書く。
+func collectPackages(ctx context.Context, sys collect.System, manager string) (payload.PackagesField, []payload.CollectError) {
+	if manager == "none" {
+		return payload.PackagesField{}, nil
+	}
+	pk, err := collect.Packages(ctx, sys, manager)
+	if err != nil {
+		return payload.PackagesField{Present: true}, []payload.CollectError{{Source: manager, Message: err.Error()}}
+	}
+	return payload.PackagesField{Present: true, Value: pk}, nil
+}
+
 // build は、設定と集めた値から payload を作る。
-func build(cfg config.Config, r collect.Result, now time.Time) payload.Payload {
+func build(cfg config.Config, r collect.Result, packages payload.PackagesField, now time.Time) payload.Payload {
 	p := payload.Payload{
 		SchemaVersion: payload.SchemaVersion,
 		AgentVersion:  version.String(),
 		CollectedAt:   now.UTC().Format(time.RFC3339),
 		Host:          r.Host,
 		Resources:     r.Resources,
+		Packages:      packages,
 		Errors:        r.Errors,
 	}
 	// docker の一覧は手順 5 で集める。それまでは containers を省略する(「集めていない」)。
@@ -59,11 +73,14 @@ func run(ctx context.Context, configPath string, dryRun bool) error {
 	if err != nil {
 		return err
 	}
-	r, err := collect.Collect(ctx, collect.Real())
+	sys := collect.Real()
+	r, err := collect.Collect(ctx, sys)
 	if err != nil {
 		return err
 	}
-	p := build(cfg, r, time.Now())
+	packages, perrs := collectPackages(ctx, sys, cfg.PackageManager)
+	r.Errors = append(r.Errors, perrs...)
+	p := build(cfg, r, packages, time.Now())
 	if err := payload.Validate(&p); err != nil {
 		return fmt.Errorf("送る前の確認に失敗: %w", err)
 	}
