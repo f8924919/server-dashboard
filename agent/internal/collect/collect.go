@@ -31,8 +31,9 @@ type System struct {
 	Hostname func() (string, error)
 	// Statfs は、マウントの容量を返す。
 	Statfs func(path string) (total, used uint64, err error)
-	// Run は、コマンドを実行して、標準出力と終了コードを返す。見つからないときは err を返す。
-	Run func(ctx context.Context, name string, args ...string) (stdout string, exitCode int, err error)
+	// Run は、コマンドを C ロケールで実行する。終了コードが 0 でなくても err は nil で、Output に入る。
+	// 実行できなかった(見つからない、締め切りを過ぎた)ときは err を返す。
+	Run func(ctx context.Context, name string, args ...string) (Output, error)
 	// Sleep は、CPU 使用率の 2 回の読み取りの間に待つ。
 	Sleep func(time.Duration)
 	// Arch は、CPU のアーキテクチャ。
@@ -45,10 +46,38 @@ func Real() System {
 		Root:     "/",
 		Proc:     "/proc",
 		Hostname: os.Hostname,
-		Statfs:   statfs,
+		Statfs:   statfsWithin(statfsTimeout, statfs),
 		Run:      run,
 		Sleep:    time.Sleep,
 		Arch:     runtime.GOARCH,
+	}
+}
+
+// statfsTimeout は、1 つのマウントの statfs の締め切り。
+// ローカルのファイルシステムだけを読むが、壊れたデバイスなどで固まっても、ほかの値は送るため。
+const statfsTimeout = 5 * time.Second
+
+// statfsWithin は、f が d までに終わらなければ誤りを返す。
+// 固まった呼び出しは止められないので残るが、エージェントは 1 回で終わるプロセスなので終了とともに消える。
+func statfsWithin(d time.Duration, f func(string) (uint64, uint64, error)) func(string) (uint64, uint64, error) {
+	return func(path string) (uint64, uint64, error) {
+		type result struct {
+			total, used uint64
+			err         error
+		}
+		ch := make(chan result, 1)
+		go func() {
+			t, u, err := f(path)
+			ch <- result{t, u, err}
+		}()
+		timer := time.NewTimer(d)
+		defer timer.Stop()
+		select {
+		case r := <-ch:
+			return r.total, r.used, r.err
+		case <-timer.C:
+			return 0, 0, fmt.Errorf("statfs が %v で終わらなかった", d)
+		}
 	}
 }
 
@@ -77,20 +106,50 @@ func cLocaleEnv() []string {
 	return append(env, "LC_ALL=C", "LANG=C")
 }
 
-func run(ctx context.Context, name string, args ...string) (string, int, error) {
-	var out bytes.Buffer
+// Output は、コマンドの結果。
+type Output struct {
+	Stdout string
+	// Stderr は、失敗の理由を errors に書くために使う。長ければ先頭だけを残す。
+	Stderr string
+	Code   int
+}
+
+// FirstLine は、s の空でない最初の行を返す。
+func FirstLine(s string) string {
+	for line := range strings.SplitSeq(s, "\n") {
+		if t := strings.TrimSpace(line); t != "" {
+			return t
+		}
+	}
+	return ""
+}
+
+const maxStderr = 4096
+
+func run(ctx context.Context, name string, args ...string) (Output, error) {
+	var out, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = cLocaleEnv()
 	cmd.Stdout = &out
+	cmd.Stderr = &stderr
+	// 子プロセスが出力を開いたまま残っても、締め切りの後いつまでも待たない。
+	cmd.WaitDelay = 5 * time.Second
 	err := cmd.Run()
+	if ctx.Err() != nil {
+		return Output{}, fmt.Errorf("%s が締め切りまでに終わらなかった: %w", name, ctx.Err())
+	}
+	errText := stderr.String()
+	if len(errText) > maxStderr {
+		errText = errText[:maxStderr]
+	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
-		return out.String(), exitErr.ExitCode(), nil
+		return Output{Stdout: out.String(), Stderr: errText, Code: exitErr.ExitCode()}, nil
 	}
 	if err != nil {
-		return "", -1, err
+		return Output{}, err
 	}
-	return out.String(), 0, nil
+	return Output{Stdout: out.String(), Stderr: errText}, nil
 }
 
 // Result は、集めた値と、集められなかったことの記録。
@@ -232,10 +291,11 @@ func rebootRequired(ctx context.Context, sys System, osr osRelease) (*bool, erro
 		ctx, cancel := context.WithTimeout(ctx, needsRestartingTimeout)
 		defer cancel()
 		// 単体の needs-restarting(dnf-utils)が無ければ、dnf のプラグイン版(dnf-plugins-core)を使う。
-		out, code, err := sys.Run(ctx, "needs-restarting", "-r")
+		res, err := sys.Run(ctx, "needs-restarting", "-r")
 		if errors.Is(err, exec.ErrNotFound) {
-			out, code, err = sys.Run(ctx, "dnf", "needs-restarting", "-r")
+			res, err = sys.Run(ctx, "dnf", "needs-restarting", "-r")
 		}
+		out, code := res.Stdout, res.Code
 		if err != nil {
 			return nil, fmt.Errorf("needs-restarting を実行できない: %w", err)
 		}

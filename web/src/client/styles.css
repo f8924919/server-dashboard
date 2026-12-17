@@ -334,6 +334,27 @@ th:first-child {
 	padding-left: 0;
 }
 
+.pkg-line {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 12px;
+	margin-top: 10px;
+	font-size: 0.85rem;
+}
+.pkg-meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 16px;
+	font-size: 0.85rem;
+	color: var(--ink-2);
+}
+.faded {
+	opacity: 0.55;
+}
+.banner-warning {
+	border-color: var(--warning);
+}
+
 /* 文脈ごとの上書き。単独のセレクタより後に置く。 */
 .header .reload {
 	margin-left: auto;

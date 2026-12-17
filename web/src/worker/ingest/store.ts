@@ -17,6 +17,37 @@ function diskUsedMaxRatio(
 	return max;
 }
 
+/**
+ * payload の packages を、snapshots の列にする。
+ * - オブジェクト: ok。一覧を保存する。
+ * - null(取得失敗): failed。一覧は NULL(既存の行では、呼び出し側が上書きしない)。
+ * - 省略(未収集): not_collected。前回の一覧も消す(古い値を今の状態に見せない)。
+ */
+export function packagesColumns(
+	packages: IngestV1["packages"],
+	received: string,
+): {
+	packagesState: "ok" | "failed" | "not_collected";
+	packages: string | null;
+	packagesOkAt: string | null;
+} {
+	if (packages === undefined) {
+		return {
+			packagesState: "not_collected",
+			packages: null,
+			packagesOkAt: null,
+		};
+	}
+	if (packages === null) {
+		return { packagesState: "failed", packages: null, packagesOkAt: null };
+	}
+	return {
+		packagesState: "ok",
+		packages: JSON.stringify(packages),
+		packagesOkAt: received,
+	};
+}
+
 /** 記録先の serverId は、認証で決まった行のものだけを渡す(payload からは決めない)。 */
 export async function storeIngest(
 	d1: D1Database,
@@ -47,8 +78,12 @@ export async function storeIngest(
 		memUsedBytes: resources.mem_used_bytes,
 		disks: JSON.stringify(resources.disks),
 		errors: JSON.stringify(payload.errors ?? []),
+		...packagesColumns(payload.packages, received),
 	};
-	const { serverId: _key, ...update } = row;
+	const { serverId: _key, packages, packagesOkAt, ...rest } = row;
+	// 取得失敗のときは、前回の一覧とその時刻を残す(docs/spec/ingest-api.md)。
+	const update =
+		payload.packages === null ? rest : { ...rest, packages, packagesOkAt };
 
 	await db.batch([
 		db

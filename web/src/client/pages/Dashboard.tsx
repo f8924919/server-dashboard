@@ -4,6 +4,7 @@ import type { ServerListResponse, ServerSummary } from "../../shared/api";
 import { getJson } from "../api";
 import { ErrorFlag, Meter, RebootFlag, StatusBadge } from "../components";
 import { duration, ratio, relativeTime } from "../format";
+import { PackagesLine } from "../packages";
 import { QueryState } from "../QueryState";
 
 export function Dashboard() {
@@ -83,6 +84,7 @@ function ServerCard({ server }: { server: ServerSummary }) {
 						/>
 						<Meter label="DISK" value={s.disk_used_max_ratio} />
 					</div>
+					<PackagesLine packages={s.packages} />
 					<div className="card-flags">
 						<RebootFlag value={s.reboot_required} />
 						<ErrorFlag count={s.error_count} />

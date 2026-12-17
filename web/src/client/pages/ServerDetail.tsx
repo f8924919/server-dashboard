@@ -4,6 +4,7 @@ import type { ServerDetailResponse } from "../../shared/api";
 import { ApiError, getJson } from "../api";
 import { ErrorFlag, Meter, RebootFlag, StatusBadge } from "../components";
 import { bytes, dateTime, duration, ratio, relativeTime } from "../format";
+import { PackagesSection } from "../packages";
 import { QueryState } from "../QueryState";
 
 class NotFound extends ApiError {}
@@ -157,10 +158,12 @@ function Detail({ data }: { data: ServerDetailResponse }) {
 						</section>
 					)}
 
+					<PackagesSection packages={s.packages} errors={s.errors} />
+
 					<section>
-						<h2>パッケージとコンテナ</h2>
+						<h2>コンテナ</h2>
 						<p className="muted">
-							この画面には、まだ表示しません(更新情報の取り込みと合わせて追加します)。
+							まだ表示しません(コンテナの取り込みと合わせて追加します)。
 						</p>
 					</section>
 				</>

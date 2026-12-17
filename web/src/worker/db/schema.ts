@@ -44,6 +44,20 @@ export const snapshots = sqliteTable("snapshots", {
 	disks: text("disks").notNull(),
 	/** JSON: [{ source, message }] */
 	errors: text("errors").notNull(),
+	/**
+	 * パッケージの状態(docs/spec/ingest-api.md)。
+	 * ok: 今回集めた。failed: 今回は取得失敗で、packages は前回の値。
+	 * not_collected: エージェントが集めていない(payload で省略)。packages は NULL。
+	 */
+	packagesState: text("packages_state", {
+		enum: ["ok", "failed", "not_collected"],
+	})
+		.notNull()
+		.default("not_collected"),
+	/** JSON: { manager, checked_at, upgradable[] }。最後に集められた一覧。 */
+	packages: text("packages"),
+	/** packages を保存した受信の時刻。 */
+	packagesOkAt: text("packages_ok_at"),
 });
 
 /** 受信ごとのリソースの値。7 日で消す。 */

@@ -19,7 +19,7 @@ func write(t *testing.T, body string, mode os.FileMode) string {
 	return path
 }
 
-const good = `{"endpoint":"https://dash.example.com/api/ingest","client_id":"id.access","client_secret":"s3cret","container_runtime":"docker"}`
+const good = `{"endpoint":"https://dash.example.com/api/ingest","client_id":"id.access","client_secret":"s3cret","container_runtime":"docker","package_manager":"apt"}`
 
 func TestLoadGood(t *testing.T) {
 	c, err := Load(write(t, good, 0o600), true)
@@ -40,9 +40,11 @@ func TestLoadRejects(t *testing.T) {
 		{"group が読める", good, 0o640, "0600"},
 		{"誰でも読める", good, 0o644, "0600"},
 		{"http", strings.Replace(good, "https://", "http://", 1), 0o600, "https"},
-		{"Token が無い", `{"endpoint":"https://x/api/ingest","container_runtime":"none"}`, 0o600, "client_id"},
+		{"Token が無い", `{"endpoint":"https://x/api/ingest","container_runtime":"none","package_manager":"none"}`, 0o600, "client_id"},
 		{"runtime が未知", strings.Replace(good, `"docker"`, `"lxc"`, 1), 0o600, "container_runtime"},
-		{"runtime が無い", `{"endpoint":"https://x/api/ingest","client_id":"a","client_secret":"b"}`, 0o600, "container_runtime"},
+		{"runtime が無い", `{"endpoint":"https://x/api/ingest","client_id":"a","client_secret":"b","package_manager":"none"}`, 0o600, "container_runtime"},
+		{"package_manager が無い", strings.Replace(good, `,"package_manager":"apt"`, "", 1), 0o600, "package_manager"},
+		{"package_manager が未知", strings.Replace(good, `"apt"`, `"yum"`, 1), 0o600, "package_manager"},
 		{"知らない項目", strings.Replace(good, `{`, `{"typo":1,`, 1), 0o600, "typo"},
 	}
 	for _, c := range cases {
@@ -56,7 +58,7 @@ func TestLoadRejects(t *testing.T) {
 }
 
 func TestDryRunNeedsOnlyRuntime(t *testing.T) {
-	if _, err := Load(write(t, `{"container_runtime":"none"}`, 0o644), false); err != nil {
+	if _, err := Load(write(t, `{"container_runtime":"none","package_manager":"none"}`, 0o644), false); err != nil {
 		t.Fatal(err)
 	}
 }

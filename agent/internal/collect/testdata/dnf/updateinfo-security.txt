@@ -1,0 +1,5 @@
+ALSA-2026:111337            Moderate/Sec.  cups-1:2.3.3op2-42.el9_9.x86_64
+ALSA-2026:111337            Moderate/Sec.  cups-client-1:2.3.3op2-42.el9_9.x86_64
+ALSA-2026:111337            Moderate/Sec.  cups-filesystem-1:2.3.3op2-42.el9_9.noarch
+ALSA-2026:120001            Important/Sec. glibc-2.34-290.el9_9.2.x86_64
+ALSA-2026:120002            Critical/Sec.  kernel-5.14.0-611.5.1.el9_7.x86_64

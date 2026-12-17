@@ -3,6 +3,8 @@ import { drizzle } from "drizzle-orm/d1";
 import type {
 	CollectError,
 	DiskUsage,
+	PackagesDetail,
+	PackageUpdate,
 	ServerDetailResponse,
 	ServerListResponse,
 	ServerStatus,
@@ -11,6 +13,7 @@ import type {
 } from "../../shared/api";
 import { servers, snapshots } from "../db/schema";
 import { NEXT_INTERVAL_SEC } from "../ingest/route";
+import { packages as packagesSchema } from "../ingest/schema";
 
 /** 最終受信から送信間隔の 3 倍を超えたら Stale(docs/spec/requirements.md の R2)。 */
 export const STALE_AFTER_SEC = NEXT_INTERVAL_SEC * 3;
@@ -27,10 +30,26 @@ const STATUS_ORDER: Record<ServerStatus, number> = {
 	online: 2,
 };
 
-/** ダッシュボードの並び: Stale、未受信、Online。同じ区分の中は表示名の順。 */
+/**
+ * 更新の区分: セキュリティ更新あり 0、更新あり 1、その他 2。failed は前回の値で決める。
+ * Stale と未受信は、それぞれが 1 つの区分なので、中は表示名の順(区分を分けない)。
+ */
+function updatesRank(s: ServerSummary): number {
+	if (s.status !== "online") return 2;
+	const d = s.snapshot?.packages.data;
+	if (!d) return 2;
+	if (d.security_count > 0) return 0;
+	return d.count > 0 ? 1 : 2;
+}
+
+/**
+ * ダッシュボードの並び(docs/spec/screens.md): Stale、未受信、セキュリティ更新あり、更新あり、その他。
+ * 同じ区分の中は表示名の順。
+ */
 export function compareServers(a: ServerSummary, b: ServerSummary): number {
 	return (
 		STATUS_ORDER[a.status] - STATUS_ORDER[b.status] ||
+		updatesRank(a) - updatesRank(b) ||
 		a.display_name.localeCompare(b.display_name, "ja") ||
 		a.id.localeCompare(b.id)
 	);
@@ -57,10 +76,55 @@ function diskUsedMaxRatio(disks: DiskUsage[]): number | null {
 
 type SnapshotRow = typeof snapshots.$inferSelect;
 
+const SECURITY_ORDER = (s: boolean | null) =>
+	s === true ? 0 : s === null ? 1 : 2;
+
+/** 詳細の並び: セキュリティ(true、不明、false)、名前の順。 */
+export function comparePackages(a: PackageUpdate, b: PackageUpdate): number {
+	return (
+		SECURITY_ORDER(a.security) - SECURITY_ORDER(b.security) ||
+		(a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+	);
+}
+
+/**
+ * 保存した JSON を読む。書くときに検証済みだが、読むときにも形を確かめる。
+ * 壊れていれば failed として扱い、API 全体を失敗させない。
+ */
+export function readPackages(row: SnapshotRow): PackagesDetail {
+	if (row.packagesState === "not_collected") {
+		return { state: "not_collected", data: null };
+	}
+	if (row.packages === null || row.packagesOkAt === null) {
+		return { state: "failed", data: null };
+	}
+	let parsed: ReturnType<typeof packagesSchema.safeParse>;
+	try {
+		parsed = packagesSchema.safeParse(JSON.parse(row.packages));
+	} catch {
+		return { state: "failed", data: null };
+	}
+	if (!parsed.success) return { state: "failed", data: null };
+	const p = parsed.data;
+	const upgradable = [...p.upgradable].sort(comparePackages);
+	return {
+		state: row.packagesState === "ok" ? "ok" : "failed",
+		data: {
+			manager: p.manager,
+			checked_at: p.checked_at,
+			received_at: row.packagesOkAt,
+			count: upgradable.length,
+			security_count: upgradable.filter((u) => u.security === true).length,
+			upgradable,
+		},
+	};
+}
+
 function toSnapshot(row: SnapshotRow) {
 	const disks = parseArray<DiskUsage>(row.disks);
 	const errors = parseArray<CollectError>(row.errors);
-	const summary: SnapshotSummary = {
+	const packages = readPackages(row);
+	const summary: Omit<SnapshotSummary, "packages"> = {
 		received_at: row.receivedAt,
 		collected_at: row.collectedAt,
 		agent_version: row.agentVersion,
@@ -77,7 +141,20 @@ function toSnapshot(row: SnapshotRow) {
 		disk_used_max_ratio: diskUsedMaxRatio(disks),
 		error_count: errors.length,
 	};
-	return { summary, disks, errors };
+	const packagesSummary: SnapshotSummary["packages"] = {
+		state: packages.state,
+		data: packages.data && {
+			manager: packages.data.manager,
+			checked_at: packages.data.checked_at,
+			received_at: packages.data.received_at,
+			count: packages.data.count,
+			security_count: packages.data.security_count,
+		},
+	};
+	return {
+		summary: { ...summary, packages: packagesSummary },
+		detail: { ...summary, disks, errors, packages },
+	};
 }
 
 /** 有効なサーバーの一覧。無効化したサーバーは出さない(docs/spec/screens.md の ④)。 */
@@ -127,9 +204,7 @@ export async function getServer(
 			id: row.servers.id,
 			display_name: row.servers.displayName,
 			status: statusOf(row.snapshots?.receivedAt ?? null, now),
-			snapshot: snap
-				? { ...snap.summary, disks: snap.disks, errors: snap.errors }
-				: null,
+			snapshot: snap ? snap.detail : null,
 		},
 	};
 }

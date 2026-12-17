@@ -2,5 +2,6 @@
   "endpoint": "https://dash.example.com/api/ingest",
   "client_id": "REPLACE_WITH_CLIENT_ID.access",
   "client_secret": "REPLACE_WITH_CLIENT_SECRET",
-  "container_runtime": "none"
+  "container_runtime": "none",
+  "package_manager": "none"
 }

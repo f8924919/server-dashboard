@@ -29,7 +29,7 @@
    usermod -aG docker server-agent
    ```
 
-3. 設定を置きます。`container_runtime` は `docker`、`podman`、`none` のどれかを明示します。
+3. 設定を置きます。`container_runtime` は `docker`、`podman`、`none` のどれかを、`package_manager` は `apt`、`dnf`、`none` のどれかを明示します。パッケージ情報はエージェントが更新せず、OS の定期更新(`apt-daily.timer`、`dnf-makecache.timer`)が作ったものを読むので、そちらを有効にしておきます。
 
    ```bash
    install -d -m 0750 -o root -g server-agent /etc/server-agent
@@ -60,10 +60,10 @@
 
 ## 送らずに試す(Token なし)
 
-`-dry-run` では、設定は `container_runtime` だけで動きます。
+`-dry-run` では、設定は `container_runtime` と `package_manager` だけで動きます。
 
 ```bash
-echo '{"container_runtime":"none"}' > /tmp/agent.json
+echo '{"container_runtime":"none","package_manager":"none"}' > /tmp/agent.json
 /usr/local/bin/server-agent -dry-run -config /tmp/agent.json
 ```
 

@@ -30,3 +30,24 @@ INSERT INTO snapshots (server_id, received_at, collected_at, schema_version, age
     '[{"source":"reboot","message":"needs-restarting の結果を判定できない(終了コード 1): Error: Cache-only enabled"}]'),
   ('dev-off', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 minutes'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 minutes'),
     1, '0.1.0', 'retired', 'Debian 12', '6.1.0', 'amd64', 1, 0, 1, 0, 0, 0, 1, 1, '[]', '[]');
+
+-- パッケージ: ubuntu は更新あり(セキュリティを含む)、alma は 0 件だが情報が古い、
+-- vps は今回取得失敗で前回の値あり。new は未受信、off は無効。
+UPDATE snapshots SET packages_state = 'ok', packages_ok_at = received_at,
+  packages = json_object('manager', 'apt', 'checked_at', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-5 hours'),
+    'upgradable', json('[
+      {"name":"openssl","current":"3.0.13-0ubuntu3.4","candidate":"3.0.13-0ubuntu3.5","security":true},
+      {"name":"libssl3t64","current":"3.0.13-0ubuntu3.4","candidate":"3.0.13-0ubuntu3.5","security":true},
+      {"name":"curl","current":"8.5.0-2ubuntu10.5","candidate":"8.5.0-2ubuntu10.6","security":false},
+      {"name":"tzdata","current":"2024a-3ubuntu1.1","candidate":"2025b-0ubuntu0.24.04","security":false},
+      {"name":"vim-common","current":"2:9.1.0016-1ubuntu7.4","candidate":"2:9.1.0016-1ubuntu7.5","security":null}
+    ]'))
+  WHERE server_id = 'dev-ubuntu';
+UPDATE snapshots SET packages_state = 'ok', packages_ok_at = received_at,
+  packages = json_object('manager', 'dnf', 'checked_at', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 days'), 'upgradable', json('[]'))
+  WHERE server_id = 'dev-alma';
+UPDATE snapshots SET packages_state = 'failed', packages_ok_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 hours'),
+  packages = json_object('manager', 'dnf', 'checked_at', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-9 hours'),
+    'upgradable', json('[{"name":"kernel-uek.x86_64","current":"5.15.0-302.167.6.el9uek","candidate":"5.15.0-305.176.4.el9uek","security":true}]')),
+  errors = '[{"source":"reboot","message":"needs-restarting の結果を判定できない(終了コード 1): Error: Cache-only enabled"},{"source":"dnf","message":"dnf check-update が 60 秒で終わらなかった"}]'
+  WHERE server_id = 'dev-vps';

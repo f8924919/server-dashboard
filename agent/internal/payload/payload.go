@@ -2,17 +2,19 @@
 // 制限は docs/spec/ingest-api.md の「検証(Worker)」と同じ値にする。
 package payload
 
+import "encoding/json"
+
 // SchemaVersion は、このエージェントが送る取り込み API の版。
 const SchemaVersion = 1
 
 // Payload は、取り込み API の本文。
-// packages はまだ集めないので、項目ごと省略する(仕様の「省略 = 集めていない」)。
 type Payload struct {
 	SchemaVersion int            `json:"schema_version"`
 	AgentVersion  string         `json:"agent_version"`
 	CollectedAt   string         `json:"collected_at"`
 	Host          Host           `json:"host"`
 	Resources     Resources      `json:"resources"`
+	Packages      PackagesField  `json:"packages,omitzero"`
 	Containers    *Containers    `json:"containers,omitempty"`
 	Errors        []CollectError `json:"errors,omitempty"`
 }
@@ -54,4 +56,39 @@ type Containers struct {
 type CollectError struct {
 	Source  string `json:"source"`
 	Message string `json:"message"`
+}
+
+// PackagesField は、packages の 3 通り(docs/spec/ingest-api.md)を表す。
+// Present が false なら省略(集めていない)。true で Value が nil なら null(取得失敗)。
+type PackagesField struct {
+	Present bool
+	Value   *Packages
+}
+
+// IsZero は、omitzero で省略するかを決める。
+func (f PackagesField) IsZero() bool { return !f.Present }
+
+// MarshalJSON は、Value を書く。nil なら null。
+func (f PackagesField) MarshalJSON() ([]byte, error) { return json.Marshal(f.Value) }
+
+// UnmarshalJSON は、項目があれば Present にする(null なら Value は nil)。テストで fixture を読むために使う。
+func (f *PackagesField) UnmarshalJSON(b []byte) error {
+	f.Present = true
+	f.Value = nil
+	return json.Unmarshal(b, &f.Value)
+}
+
+// Packages は、更新できるパッケージ。
+type Packages struct {
+	Manager    string          `json:"manager"`
+	CheckedAt  *string         `json:"checked_at"`
+	Upgradable []PackageUpdate `json:"upgradable"`
+}
+
+// PackageUpdate は、更新できるパッケージ 1 つ。Security は判定できなければ nil。
+type PackageUpdate struct {
+	Name      string `json:"name"`
+	Current   string `json:"current"`
+	Candidate string `json:"candidate"`
+	Security  *bool  `json:"security"`
 }

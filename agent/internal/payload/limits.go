@@ -1,17 +1,27 @@
 package payload
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 	"time"
 	"unicode/utf8"
 )
 
 // 制限。docs/spec/ingest-api.md の「検証(Worker)」、web/src/worker/ingest/schema.ts の LIMITS と同じ値。
 const (
-	MaxDisks  = 64
-	MaxErrors = 20
+	MaxDisks      = 64
+	MaxErrors     = 20
+	MaxUpgradable = 2000
+
+	// MaxBodyBytes は、Worker が受け付ける本文の上限(256 KiB)。
+	MaxBodyBytes = 256 * 1024
+	// targetBodyBytes は、Sanitize が目指す大きさ。errors の追記などの分の余裕を見る。
+	targetBodyBytes = 240 * 1024
+	// MaxString は、ほかに決めの無い文字列の上限。
+	MaxString = 512
 
 	MaxAgentVersion = 64
 	MaxHostname     = 253
@@ -107,6 +117,29 @@ func Sanitize(p *Payload) {
 		d.UsedBytes = clampUint(d.UsedBytes)
 	}
 
+	if pk := p.Packages.Value; pk != nil {
+		if pk.Upgradable == nil {
+			pk.Upgradable = []PackageUpdate{}
+		}
+		sortSecurityFirst(pk.Upgradable)
+		if n := len(pk.Upgradable); n > MaxUpgradable {
+			pk.Upgradable = pk.Upgradable[:MaxUpgradable]
+			note("packages", "更新できるパッケージが %d 件あったので、セキュリティを先に %d 件だけを送る", n, MaxUpgradable)
+		}
+		for i := range pk.Upgradable {
+			u := &pk.Upgradable[i]
+			str(fmt.Sprintf("upgradable[%d].name", i), &u.Name, MaxString)
+			str(fmt.Sprintf("upgradable[%d].current", i), &u.Current, MaxString)
+			str(fmt.Sprintf("upgradable[%d].candidate", i), &u.Candidate, MaxString)
+		}
+		// 本文全体が上限を超えるなら、一覧を後ろ(セキュリティでないもの)から減らす。
+		if size := bodySize(p); size > targetBodyBytes {
+			before := len(pk.Upgradable)
+			pk.Upgradable = fitUpgradable(p, pk.Upgradable)
+			note("packages", "本文が %d バイトになるので、更新できるパッケージ %d 件のうち、セキュリティを先に %d 件だけを送る", size, before, len(pk.Upgradable))
+		}
+	}
+
 	all := append(p.Errors, notes...)
 	if len(all) > MaxErrors {
 		all = append(all[:MaxErrors-1], CollectError{Source: "limits", Message: fmt.Sprintf("errors が %d 件あったので切り詰めた", len(all))})
@@ -116,6 +149,45 @@ func Sanitize(p *Payload) {
 		all[i].Message, _ = truncate(all[i].Message, MaxErrorMessage)
 	}
 	p.Errors = all
+}
+
+func securityRank(s *bool) int {
+	switch {
+	case s != nil && *s:
+		return 0
+	case s == nil:
+		return 1
+	}
+	return 2
+}
+
+// sortSecurityFirst は、セキュリティ(true、不明、false)の順に並べる。同じ区分の中の順は変えない。
+func sortSecurityFirst(us []PackageUpdate) {
+	sort.SliceStable(us, func(i, j int) bool { return securityRank(us[i].Security) < securityRank(us[j].Security) })
+}
+
+func bodySize(p *Payload) int {
+	b, err := json.Marshal(p)
+	if err != nil {
+		return math.MaxInt
+	}
+	return len(b)
+}
+
+// fitUpgradable は、本文が targetBodyBytes に収まる最大の件数まで、先頭から残す(二分探索)。
+func fitUpgradable(p *Payload, us []PackageUpdate) []PackageUpdate {
+	pk := p.Packages.Value
+	lo, hi := 0, len(us)
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		pk.Upgradable = us[:mid]
+		if bodySize(p) <= targetBodyBytes {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return us[:lo]
 }
 
 // Validate は、payload が Worker の制限に収まっているかを確かめる。テストと、送る前の最後の確認に使う。
@@ -171,6 +243,31 @@ func Validate(p *Payload) error {
 	for i, e := range p.Errors {
 		strMax(fmt.Sprintf("errors[%d].source", i), e.Source, MaxErrorSource)
 		strMax(fmt.Sprintf("errors[%d].message", i), e.Message, MaxErrorMessage)
+	}
+	if p.Packages.Present && p.Packages.Value != nil {
+		pk := p.Packages.Value
+		if pk.Manager != "apt" && pk.Manager != "dnf" {
+			bad("packages.manager が未知: %q", pk.Manager)
+		}
+		if pk.CheckedAt != nil {
+			if _, err := time.Parse(time.RFC3339, *pk.CheckedAt); err != nil {
+				bad("packages.checked_at が RFC 3339 でない: %v", err)
+			}
+		}
+		if pk.Upgradable == nil {
+			bad("packages.upgradable が null")
+		}
+		if len(pk.Upgradable) > MaxUpgradable {
+			bad("upgradable が %d 件を超える", MaxUpgradable)
+		}
+		for i, u := range pk.Upgradable {
+			strMax(fmt.Sprintf("upgradable[%d].name", i), u.Name, MaxString)
+			strMax(fmt.Sprintf("upgradable[%d].current", i), u.Current, MaxString)
+			strMax(fmt.Sprintf("upgradable[%d].candidate", i), u.Candidate, MaxString)
+		}
+	}
+	if size := bodySize(p); size > MaxBodyBytes {
+		bad("本文が %d バイトで、上限 %d を超える", size, MaxBodyBytes)
 	}
 	if c := p.Containers; c != nil {
 		switch c.Runtime {

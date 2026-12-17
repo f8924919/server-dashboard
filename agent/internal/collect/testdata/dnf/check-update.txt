@@ -1,0 +1,16 @@
+
+apptainer.x86_64                        1.6.0-1.el9                    epel
+cups.x86_64                             1:2.3.3op2-42.el9_9            appstream
+cups-client.x86_64                      1:2.3.3op2-42.el9_9            appstream
+glibc.x86_64                            2.34-290.el9_9.3               baseos
+glibc.i686                              2.34-290.el9_9.3               baseos
+kernel.x86_64                           5.14.0-611.5.1.el9_7           baseos
+python3-a-very-long-package-name-that-wraps-the-column.noarch
+                                        1.2.3-4.el9                    appstream
+newpkg.noarch                           1.0-1.el9                      epel
+podman.x86_64                           6:5.8.5-6.el9_9                appstream
+podman.x86_64                           6:5.8.5-6.el9_9                baseos
+
+Obsoleting Packages
+old-thing.x86_64                        2.0-1.el9                      baseos
+    old-thing-legacy.x86_64             1.0-1.el9                      @baseos
