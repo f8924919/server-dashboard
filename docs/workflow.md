@@ -64,7 +64,7 @@ PR と `main` への push で動かす。
 1. 雛形: `web/`(Hono、React、D1、テスト、Biome)と `agent/`(Go、golangci-lint)、CI。確認コマンドを `docs/quality.md` に書く。
 2. 認証: Access の JWT の検証と、Service Token とサーバーの対応付け。
 3. 取り込み API とエージェント(host、resources)。
-4. ダッシュボードとサーバー詳細。
+4. ダッシュボードとサーバー詳細。パッケージとコンテナの表示は、Worker が保存を始める手順 5 で足す。
 5. パッケージとコンテナの収集、レジストリの照合、更新一覧。始める前に、以前は送っていた packages や containers を省略する版に戻ったとき、前回の値と「未収集」のどちらを出すかを決める。
 6. 設定画面(サーバーの登録)。
 7. Cloudflare の設定(Access のアプリとポリシー、ドメイン)、デプロイの自動化。

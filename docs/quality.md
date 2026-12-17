@@ -15,7 +15,7 @@
 
 CI(`.github/workflows/ci.yml`)が PR と `main` で同じものを実行する。
 
-- `web/` で `pnpm check`: Biome(lint と format)、`wrangler types --check` と `tsc -b`、Vitest(workerd の中で Worker を動かす)、`vite build`、`wrangler deploy --dry-run`。通らないもの: 本物の Access と、それが出す JWT の形(テストの JWT は自前の鍵で作る)、本番の D1、実際のデプロイ、ブラウザでの画面の表示。
+- `web/` で `pnpm check`: Biome(lint と format)、`wrangler types --check` と `tsc -b`、Vitest(workerd の中で Worker を動かす)、`vite build`、ビルドに開発用の入口が無いことの確認、`wrangler deploy --dry-run`。通らないもの: 本物の Access と、それが出す JWT の形(テストの JWT は自前の鍵で作る)、本番の D1、実際のデプロイ、ブラウザでの画面の表示(手元では `pnpm dev` と架空のデータで見る)。
 - `agent/` で `gofmt -l .`(何も出なければ合格)、`go vet ./...`、`golangci-lint run ./...`、`go test ./...`。通らないもの: 実機の apt、dnf、Docker、`needs-restarting`、systemd の制限の下での動作。実機の出力は testdata や fixture にして読ませる。
 
 ## 正解の根拠と、誤りの表れ方

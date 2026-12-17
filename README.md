@@ -26,7 +26,9 @@ Claude Code を使って開発します。進め方は [CLAUDE.md](CLAUDE.md) �
 必要なもの: Node.js 22 以上、pnpm 10、Go 1.24 以上、golangci-lint 2。
 
 ```bash
-cd web && pnpm install && pnpm dev   # 開発サーバー
-cd web && pnpm check                 # lint、型、テスト、ビルド、デプロイの dry-run
-cd agent && go test ./...            # エージェントのテスト
+cd web && pnpm install
+cd web && pnpm dev:migrate && pnpm dev:seed   # 手元の D1 に表と架空のサーバーを入れる
+cd web && pnpm dev                    # 開発サーバー(Access の代わりに手元の鍵でログイン済みになる)
+cd web && pnpm check                  # lint、型、テスト、ビルド、デプロイの dry-run
+cd agent && go test ./...             # エージェントのテスト
 ```

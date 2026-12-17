@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { getServer, listServers } from "./api/servers";
 import {
 	type AuthVariables,
 	accessAuth,
@@ -20,6 +21,15 @@ export function createApp({ getKey }: AppOptions) {
 	const api = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
 	api.get("/health", requireUser, (c) => c.json({ ok: true }));
+
+	api.get("/servers", requireUser, async (c) =>
+		c.json(await listServers(c.env.DB, new Date())),
+	);
+
+	api.get("/servers/:id", requireUser, async (c) => {
+		const detail = await getServer(c.env.DB, c.req.param("id"), new Date());
+		return detail ? c.json(detail) : c.json({ error: "not_found" }, 404);
+	});
 
 	api.get("/me", requireUser, (c) => {
 		const principal = c.get("principal");

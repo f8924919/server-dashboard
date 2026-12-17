@@ -1,0 +1,96 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router";
+import type { ServerListResponse, ServerSummary } from "../../shared/api";
+import { getJson } from "../api";
+import { ErrorFlag, Meter, RebootFlag, StatusBadge } from "../components";
+import { duration, ratio, relativeTime } from "../format";
+import { QueryState } from "../QueryState";
+
+export function Dashboard() {
+	const q = useQuery({
+		queryKey: ["servers"],
+		queryFn: () => getJson<ServerListResponse>("/api/servers"),
+	});
+	const servers = q.data?.servers ?? [];
+	const count = (s: ServerSummary["status"]) =>
+		servers.filter((x) => x.status === s).length;
+
+	return (
+		<>
+			<QueryState query={q} title="サーバー" />
+			{q.data && (
+				<>
+					<ul className="summary" aria-label="集計">
+						<li>
+							サーバー <strong>{servers.length}</strong>
+						</li>
+						<li>
+							<StatusBadge status="online" /> <strong>{count("online")}</strong>
+						</li>
+						<li>
+							<StatusBadge status="stale" /> <strong>{count("stale")}</strong>
+						</li>
+						{count("never") > 0 && (
+							<li>
+								<StatusBadge status="never" /> <strong>{count("never")}</strong>
+							</li>
+						)}
+					</ul>
+					{servers.length === 0 ? (
+						<p className="empty">
+							登録されたサーバーがありません。設定の画面から登録します。
+						</p>
+					) : (
+						<ul className="cards">
+							{servers.map((s) => (
+								<li key={s.id}>
+									<ServerCard server={s} />
+								</li>
+							))}
+						</ul>
+					)}
+				</>
+			)}
+		</>
+	);
+}
+
+function ServerCard({ server }: { server: ServerSummary }) {
+	const s = server.snapshot;
+	return (
+		<Link
+			to={`/servers/${encodeURIComponent(server.id)}`}
+			className={`card card-${server.status}`}
+		>
+			<div className="card-head">
+				<span className="card-name">{server.display_name}</span>
+				<StatusBadge status={server.status} />
+			</div>
+			{s ? (
+				<>
+					<div className="card-meta">
+						<span>{s.os}</span>
+						<span>稼働 {duration(s.uptime_sec)}</span>
+						<span title={s.received_at}>
+							最終受信 {relativeTime(s.received_at)}
+						</span>
+					</div>
+					<div className="card-body">
+						<Meter label="CPU" value={s.cpu_percent / 100} />
+						<Meter
+							label="MEM"
+							value={ratio(s.mem_used_bytes, s.mem_total_bytes)}
+						/>
+						<Meter label="DISK" value={s.disk_used_max_ratio} />
+					</div>
+					<div className="card-flags">
+						<RebootFlag value={s.reboot_required} />
+						<ErrorFlag count={s.error_count} />
+					</div>
+				</>
+			) : (
+				<p className="card-meta">まだ一度も受信していません。</p>
+			)}
+		</Link>
+	);
+}

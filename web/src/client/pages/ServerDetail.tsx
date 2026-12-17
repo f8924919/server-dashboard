@@ -1,0 +1,170 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link, useParams } from "react-router";
+import type { ServerDetailResponse } from "../../shared/api";
+import { ApiError, getJson } from "../api";
+import { ErrorFlag, Meter, RebootFlag, StatusBadge } from "../components";
+import { bytes, dateTime, duration, ratio, relativeTime } from "../format";
+import { QueryState } from "../QueryState";
+
+class NotFound extends ApiError {}
+
+export function ServerDetail() {
+	const { id = "" } = useParams();
+	const q = useQuery({
+		queryKey: ["server", id],
+		queryFn: async () => {
+			const res = await getJson<ServerDetailResponse | null>(
+				`/api/servers/${encodeURIComponent(id)}`,
+			).catch((e: unknown) => {
+				if (e instanceof ApiError && e.status === 404) {
+					throw new NotFound("このサーバーは登録されていないか、無効です。");
+				}
+				throw e;
+			});
+			if (!res) throw new ApiError("API の応答が空でした。");
+			return res;
+		},
+		retry: (n, e) => !(e instanceof NotFound) && n < 3,
+	});
+
+	return (
+		<>
+			<p>
+				<Link to="/">← ダッシュボード</Link>
+			</p>
+			<QueryState query={q} title="サーバー" />
+			{q.data && <Detail data={q.data} />}
+		</>
+	);
+}
+
+function Detail({ data }: { data: ServerDetailResponse }) {
+	const { server } = data;
+	const s = server.snapshot;
+	return (
+		<article className={`detail card-${server.status}`}>
+			<h1>
+				{server.display_name} <StatusBadge status={server.status} />
+			</h1>
+			{!s ? (
+				<p>まだ一度も受信していません。</p>
+			) : (
+				<>
+					<div className="card-flags">
+						<RebootFlag value={s.reboot_required} />
+						<ErrorFlag count={s.error_count} />
+					</div>
+
+					<section>
+						<h2>基本情報</h2>
+						<dl className="facts">
+							<dt>ホスト名</dt>
+							<dd>{s.hostname}</dd>
+							<dt>OS</dt>
+							<dd>{s.os}</dd>
+							<dt>カーネル</dt>
+							<dd>
+								{s.kernel} ({s.arch})
+							</dd>
+							<dt>稼働時間</dt>
+							<dd>{duration(s.uptime_sec)}</dd>
+							<dt>エージェント</dt>
+							<dd>{s.agent_version}</dd>
+							<dt>最終受信</dt>
+							<dd>
+								{dateTime(s.received_at)}({relativeTime(s.received_at)})
+							</dd>
+							<dt>収集時刻</dt>
+							<dd>{dateTime(s.collected_at)}(サーバーの時計)</dd>
+						</dl>
+					</section>
+
+					<section>
+						<h2>リソース</h2>
+						<div className="resources">
+							<Meter label="CPU" value={s.cpu_percent / 100} />
+							<Meter
+								label="メモリ"
+								value={ratio(s.mem_used_bytes, s.mem_total_bytes)}
+								detail={`${bytes(s.mem_used_bytes)} / ${bytes(s.mem_total_bytes)}`}
+							/>
+							<p>
+								ロードアベレージ: {s.load.map((l) => l.toFixed(2)).join(" / ")}
+								<span className="muted">(1 / 5 / 15 分)</span>
+							</p>
+						</div>
+						<div className="table-wrap">
+							<table>
+								<caption>ディスク</caption>
+								<thead>
+									<tr>
+										<th scope="col">マウント</th>
+										<th scope="col">使用</th>
+										<th scope="col">容量</th>
+										<th scope="col">使用率</th>
+									</tr>
+								</thead>
+								<tbody>
+									{s.disks.length === 0 ? (
+										<tr>
+											<td colSpan={4} className="muted">
+												ディスクの情報がありません。
+											</td>
+										</tr>
+									) : (
+										s.disks.map((d) => (
+											<tr key={d.mount}>
+												<td className="mono">{d.mount}</td>
+												<td className="num">{bytes(d.used_bytes)}</td>
+												<td className="num">{bytes(d.total_bytes)}</td>
+												<td>
+													<Meter
+														label={`${d.mount} の使用率`}
+														value={ratio(d.used_bytes, d.total_bytes)}
+													/>
+												</td>
+											</tr>
+										))
+									)}
+								</tbody>
+							</table>
+						</div>
+					</section>
+
+					{s.errors.length > 0 && (
+						<section>
+							<h2>収集エラー</h2>
+							<div className="table-wrap">
+								<table>
+									<thead>
+										<tr>
+											<th scope="col">対象</th>
+											<th scope="col">内容</th>
+										</tr>
+									</thead>
+									<tbody>
+										{s.errors.map((e, i) => (
+											// 同じ対象のエラーが複数あり得るので位置で区別する。
+											// biome-ignore lint/suspicious/noArrayIndexKey: 並びは固定
+											<tr key={i}>
+												<td className="mono">{e.source}</td>
+												<td>{e.message}</td>
+											</tr>
+										))}
+									</tbody>
+								</table>
+							</div>
+						</section>
+					)}
+
+					<section>
+						<h2>パッケージとコンテナ</h2>
+						<p className="muted">
+							この画面には、まだ表示しません(更新情報の取り込みと合わせて追加します)。
+						</p>
+					</section>
+				</>
+			)}
+		</article>
+	);
+}

@@ -1,0 +1,370 @@
+:root {
+	color-scheme: light;
+	--page: #f9f9f9;
+	--surface: #ffffff;
+	--ink: #191919;
+	--ink-2: #666666;
+	--hairline: #e7e7e7;
+	--border: rgba(11, 11, 11, 0.1);
+	--accent: #257de0;
+	--track: #dbe9f9;
+	--good: #0aac23;
+	--warning: #fbb315;
+	--serious: #f18a59;
+	--critical: #dc3c3d;
+	/* 文字に使う濃い状態色。明るい面で 4.5:1 を超える。 */
+	--good-ink: #006c10;
+	--warning-ink: #8a5a00;
+	--serious-ink: #a8431a;
+	--critical-ink: #b42324;
+	font-family:
+		system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+	font-size: 15px;
+	line-height: 1.5;
+	background: var(--page);
+	color: var(--ink);
+}
+@media (prefers-color-scheme: dark) {
+	:root {
+		color-scheme: dark;
+		--page: #0b0b0b;
+		--surface: #191919;
+		--ink: #efefef;
+		--ink-2: #9c9c9c;
+		--hairline: #303030;
+		--border: rgba(255, 255, 255, 0.1);
+		--accent: #338ced;
+		--track: #1d3550;
+		--good-ink: #53c556;
+		--warning-ink: #fbb315;
+		--serious-ink: #f18a59;
+		--critical-ink: #f07070;
+	}
+}
+
+* {
+	box-sizing: border-box;
+}
+body {
+	margin: 0;
+}
+a {
+	color: var(--accent);
+}
+h1 {
+	font-size: 1.4rem;
+	margin: 0 0 12px;
+	display: flex;
+	gap: 12px;
+	align-items: center;
+	flex-wrap: wrap;
+}
+h2 {
+	font-size: 1.05rem;
+	margin: 24px 0 8px;
+}
+.muted {
+	color: var(--ink-2);
+}
+.mono {
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-size: 0.9em;
+}
+.num {
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+
+.header {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+	flex-wrap: wrap;
+	padding: 10px 20px;
+	background: var(--surface);
+	border-bottom: 1px solid var(--border);
+}
+.app-name {
+	font-weight: 700;
+}
+.header nav {
+	display: flex;
+	gap: 12px;
+}
+.header nav a {
+	text-decoration: none;
+	color: var(--ink-2);
+	padding: 4px 2px;
+}
+.header nav a.active {
+	color: var(--ink);
+	border-bottom: 2px solid var(--accent);
+}
+.reload {
+	font: inherit;
+	padding: 4px 12px;
+	border-radius: 6px;
+	cursor: pointer;
+	border: 1px solid var(--border);
+	background: var(--surface);
+	color: var(--ink);
+}
+.reload:disabled {
+	cursor: default;
+	color: var(--ink-2);
+}
+main {
+	max-width: 1100px;
+	margin: 0 auto;
+	padding: 20px;
+}
+
+.banner {
+	border: 1px solid var(--critical);
+	border-left-width: 4px;
+	background: var(--surface);
+	padding: 10px 14px;
+	border-radius: 6px;
+	margin-bottom: 16px;
+}
+.loading,
+.empty {
+	color: var(--ink-2);
+}
+
+.summary {
+	list-style: none;
+	padding: 0;
+	margin: 0 0 16px;
+	display: flex;
+	gap: 24px;
+	flex-wrap: wrap;
+}
+.summary strong {
+	font-size: 1.3rem;
+	font-variant-numeric: tabular-nums;
+	margin-left: 4px;
+}
+
+.status {
+	font-size: 0.85rem;
+	font-weight: 600;
+	white-space: nowrap;
+}
+.status-online {
+	color: var(--good-ink);
+}
+.status-stale {
+	color: var(--warning-ink);
+}
+.status-never {
+	color: var(--ink-2);
+}
+
+.cards {
+	list-style: none;
+	padding: 0;
+	margin: 0;
+	display: grid;
+	gap: 12px;
+	grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+}
+.card {
+	display: block;
+	height: 100%;
+	padding: 14px 16px;
+	border-radius: 8px;
+	text-decoration: none;
+	color: inherit;
+	background: var(--surface);
+	border: 1px solid var(--border);
+}
+.card:hover,
+.card:focus-visible {
+	border-color: var(--accent);
+}
+.card-stale {
+	border-left: 4px solid var(--warning);
+}
+/* Stale は最後に受け取った値を薄く表示する。 */
+.card-head {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+	align-items: baseline;
+}
+.card-name {
+	font-weight: 700;
+	font-size: 1.05rem;
+}
+.card-meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 14px;
+	color: var(--ink-2);
+	font-size: 0.85rem;
+	margin: 4px 0 10px;
+}
+.card-body {
+	display: grid;
+	gap: 6px;
+}
+.card-flags {
+	display: flex;
+	gap: 12px;
+	flex-wrap: wrap;
+	margin-top: 10px;
+	font-size: 0.85rem;
+}
+.card-flags:empty {
+	display: none;
+}
+.flag {
+	color: var(--ink-2);
+}
+.flag-serious {
+	color: var(--serious-ink);
+	font-weight: 600;
+}
+.flag-warning {
+	color: var(--warning-ink);
+	font-weight: 600;
+}
+
+.meter {
+	display: grid;
+	grid-template-columns: 3.2em 1fr 4.6em;
+	gap: 10px;
+	align-items: center;
+	font-size: 0.85rem;
+}
+.meter-label {
+	color: var(--ink-2);
+}
+.meter-bar {
+	display: block;
+	height: 8px;
+	border-radius: 4px;
+	background: var(--track);
+	overflow: hidden;
+}
+.meter-fill {
+	display: block;
+	height: 100%;
+	border-radius: 4px;
+	background: var(--accent);
+}
+.meter-warning .meter-fill {
+	background: var(--warning);
+}
+.meter-critical .meter-fill {
+	background: var(--critical);
+}
+.meter-value {
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+	white-space: nowrap;
+}
+.meter-icon-warning {
+	color: var(--warning-ink);
+}
+.meter-icon-critical {
+	color: var(--critical-ink);
+}
+
+.detail section {
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	padding: 4px 16px 14px;
+	margin-top: 12px;
+}
+.detail.card-stale {
+	border: 0;
+}
+.facts {
+	display: grid;
+	grid-template-columns: max-content 1fr;
+	gap: 4px 16px;
+	margin: 0;
+}
+.facts dt {
+	color: var(--ink-2);
+}
+.facts dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.resources {
+	display: grid;
+	gap: 8px;
+	margin-bottom: 12px;
+}
+.resources p {
+	margin: 0;
+	font-size: 0.85rem;
+}
+.table-wrap {
+	overflow-x: auto;
+}
+table {
+	border-collapse: collapse;
+	width: 100%;
+	font-size: 0.9rem;
+}
+caption {
+	text-align: left;
+	font-weight: 600;
+	padding: 4px 0;
+}
+th {
+	text-align: left;
+	color: var(--ink-2);
+	font-weight: 500;
+	border-bottom: 1px solid var(--hairline);
+	padding: 6px 8px;
+}
+td {
+	border-bottom: 1px solid var(--hairline);
+	padding: 6px 8px;
+	vertical-align: middle;
+}
+td:first-child,
+th:first-child {
+	padding-left: 0;
+}
+
+/* 文脈ごとの上書き。単独のセレクタより後に置く。 */
+.header .reload {
+	margin-left: auto;
+}
+.card-stale .card-body,
+.card-stale .resources,
+.card-stale .facts,
+.card-stale table {
+	opacity: 0.55;
+}
+td .meter {
+	grid-template-columns: minmax(80px, 1fr) 4.6em;
+	gap: 8px;
+}
+td .meter .meter-label {
+	display: none;
+}
+.resources .meter {
+	grid-template-columns: 4em minmax(120px, 320px) auto;
+	justify-content: start;
+}
+
+@media (max-width: 600px) {
+	main {
+		padding: 12px;
+	}
+	.cards {
+		grid-template-columns: 1fr;
+	}
+	.header {
+		padding: 10px 12px;
+		gap: 10px;
+	}
+}

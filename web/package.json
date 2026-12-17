@@ -9,15 +9,20 @@
 		"lint": "biome ci .",
 		"format": "biome check --write .",
 		"test": "vitest run",
-		"check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm deploy:dry-run",
-		"deploy:dry-run": "wrangler deploy --dry-run"
+		"check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm check:no-dev-entry && pnpm deploy:dry-run",
+		"deploy:dry-run": "wrangler deploy --dry-run",
+		"dev:migrate": "wrangler d1 migrations apply DB --local",
+		"dev:seed": "wrangler d1 execute DB --local --file dev/seed.sql",
+		"check:no-dev-entry": "node scripts/assert-no-dev-entry.mjs dist"
 	},
 	"dependencies": {
+		"@tanstack/react-query": "^5.108.7",
 		"drizzle-orm": "^0.45.4",
 		"hono": "^5.0.3",
 		"jose": "^6.3.1",
 		"react": "^19.3.1",
 		"react-dom": "^19.3.1",
+		"react-router": "^8.5.5",
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {
