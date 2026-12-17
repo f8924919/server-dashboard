@@ -16,26 +16,30 @@ export function ContainersLine({
 	if (state === "not_collected") {
 		return <div className="pkg-line muted">コンテナ: 未収集</div>;
 	}
-	if (data && !data.supported) {
-		return (
-			<div className="pkg-line muted">
-				{data.runtime === "podman"
-					? "コンテナ: 未対応(Podman)"
-					: "コンテナなし"}
-			</div>
-		);
-	}
+	const failed = state === "failed";
 	return (
-		<div className="pkg-line">
-			{state === "failed" && (
+		<div
+			className={
+				data && !data.supported && !failed ? "pkg-line muted" : "pkg-line"
+			}
+		>
+			{failed && (
 				<span className="flag flag-warning">
 					<span aria-hidden="true">!</span> コンテナ: 取得失敗
 				</span>
 			)}
 			{data && (
-				<span className={state === "failed" ? "faded" : undefined}>
-					コンテナ <strong>{data.count}</strong>(稼働 {data.running})
-					{state === "failed" && (
+				<span className={failed ? "faded" : undefined}>
+					{data.supported ? (
+						<>
+							コンテナ <strong>{data.count}</strong>(稼働 {data.running})
+						</>
+					) : data.runtime === "podman" ? (
+						"コンテナ: 未対応(Podman)"
+					) : (
+						"コンテナなし"
+					)}
+					{failed && (
 						<span className="muted">
 							{" "}
 							({relativeTime(data.received_at)}の値)
@@ -90,7 +94,7 @@ export function ContainersSection({
 				</div>
 			)}
 			{data && !data.supported && (
-				<p className="muted">
+				<p className={state === "failed" ? "muted faded" : "muted"}>
 					{data.runtime === "podman"
 						? "Podman のコンテナには、まだ対応していません。"
 						: "このサーバーにはコンテナの実行環境がありません。"}

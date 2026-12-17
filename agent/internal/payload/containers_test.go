@@ -222,3 +222,18 @@ func TestSanitizeCapsContainerCountKeepingRunning(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestIsTimestamp(t *testing.T) {
+	for s, want := range map[string]bool{
+		"2026-12-16T21:04:11.123456789Z": true,
+		"2026-12-16T21:04:11+09:00":      true,
+		"2026-12-16T21:04:11,5Z":         false, // Go の time.Parse は受け付けるが、Worker は拒む
+		"2026-12-16T21:04:11":            false,
+		"2026-13-16T21:04:11Z":           false,
+		"0001-01-01 never":               false,
+	} {
+		if got := isTimestamp(s); got != want {
+			t.Errorf("isTimestamp(%q) = %v", s, got)
+		}
+	}
+}

@@ -73,11 +73,13 @@ func engine(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"message":"all が無い"}`, http.StatusBadRequest)
 			return
 		}
-		writeJSON(w, []map[string]any{{"Id": "c1"}, {"Id": "c2"}, {"Id": "gone"}, {"Id": "c3"}})
+		writeJSON(w, []map[string]any{{"Id": "c1"}, {"Id": "c2"}, {"Id": "gone"}, {"Id": "c3"}, {"Id": "c4"}})
 	case "/containers/c1/json":
 		writeJSON(w, inspect("/proj-web-1", "example/app", "sha256:img1", "running", "2026-12-16T21:04:11.123456789Z", compose))
 	case "/containers/c2/json":
 		writeJSON(w, inspect("/never", "busybox", "sha256:img2", "created", "0001-01-01T00:00:00Z", nil))
+	case "/containers/c4/json":
+		writeJSON(w, inspect("/orphan", "old/img", "sha256:gone", "exited", "2026-12-15T01:00:00Z", nil))
 	case "/containers/c3/json":
 		writeJSON(w, inspect("/proj-web-2", "example/app", "sha256:img1", "exited", "2026-12-15T01:00:00Z", compose))
 	case "/images/sha256:img1/json":
@@ -98,7 +100,7 @@ func TestDockerCollects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Runtime != "docker" || !c.Supported || len(c.Items) != 3 {
+	if c.Runtime != "docker" || !c.Supported || len(c.Items) != 4 {
 		t.Fatalf("%+v", c)
 	}
 	web := c.Items[0]
@@ -115,6 +117,11 @@ func TestDockerCollects(t *testing.T) {
 	}
 	if c.Items[2].State != "exited" || c.Items[2].Name != "proj-web-2" {
 		t.Errorf("停止中: %+v", c.Items[2])
+	}
+
+	// イメージの inspect が 404 でも、コンテナは送り、digest は空にする。
+	if o := c.Items[3]; o.Name != "orphan" || o.RepoDigests == nil || len(o.RepoDigests) != 0 {
+		t.Errorf("イメージが見つからないコンテナ: %+v", o)
 	}
 
 	images := 0

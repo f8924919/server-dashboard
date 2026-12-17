@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"sort"
 	"time"
 	"unicode/utf8"
@@ -226,8 +227,15 @@ func bodySize(p *Payload) int {
 	return len(b)
 }
 
-// isTimestamp は、Worker と同じく、時差の付いた RFC 3339 の時刻かを見る。
+// timestampRe は、Worker(zod の iso.datetime)が受け付ける形の一部。Go の time.Parse は
+// 小数の区切りのカンマなども受け付けるので、形はこちらで絞る。
+var timestampRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$`)
+
+// isTimestamp は、Worker が受け付ける、時差の付いた RFC 3339 の時刻かを見る。
 func isTimestamp(s string) bool {
+	if !timestampRe.MatchString(s) {
+		return false
+	}
 	_, err := time.Parse(time.RFC3339Nano, s)
 	return err == nil
 }
