@@ -33,6 +33,18 @@ function Counts({ count, security }: { count: number; security: number }) {
 	);
 }
 
+/** セキュリティの欄。null は判定できなかった。 */
+export function SecurityCell({ value }: { value: boolean | null }) {
+	if (value === true) {
+		return (
+			<span className="flag flag-serious">
+				<span aria-hidden="true">◆</span> あり
+			</span>
+		);
+	}
+	return value === null ? <span className="muted">不明</span> : null;
+}
+
 /** ダッシュボードのカードの 1 行。 */
 export function PackagesLine({ packages }: { packages: PackagesSummary }) {
 	const { state, data } = packages;
@@ -137,15 +149,7 @@ export function PackagesSection({
 											<td className="mono">{u.current || "—"}</td>
 											<td className="mono">{u.candidate}</td>
 											<td>
-												{u.security === true ? (
-													<span className="flag flag-serious">
-														<span aria-hidden="true">◆</span> あり
-													</span>
-												) : u.security === null ? (
-													<span className="muted">不明</span>
-												) : (
-													""
-												)}
+												<SecurityCell value={u.security} />
 											</td>
 										</tr>
 									))

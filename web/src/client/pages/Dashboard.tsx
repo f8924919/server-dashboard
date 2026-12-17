@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import type { ServerListResponse, ServerSummary } from "../../shared/api";
+import { countUpdates } from "../../shared/updates";
 import { getJson } from "../api";
 import { ErrorFlag, Meter, RebootFlag, StatusBadge } from "../components";
 import { ContainersLine } from "../containers";
@@ -16,6 +17,7 @@ export function Dashboard() {
 	const servers = q.data?.servers ?? [];
 	const count = (s: ServerSummary["status"]) =>
 		servers.filter((x) => x.status === s).length;
+	const updates = countUpdates(servers);
 
 	return (
 		<>
@@ -37,6 +39,12 @@ export function Dashboard() {
 								<StatusBadge status="never" /> <strong>{count("never")}</strong>
 							</li>
 						)}
+						<li>
+							<Link to="/updates">
+								更新 <strong>{updates.total}</strong>
+								{updates.security > 0 && <> (sec {updates.security})</>}
+							</Link>
+						</li>
 					</ul>
 					{servers.length === 0 ? (
 						<p className="empty">

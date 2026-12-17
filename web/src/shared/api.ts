@@ -137,4 +137,29 @@ export type ServerDetailResponse = {
 	};
 };
 
+type UpdateRowBase = {
+	server_id: string;
+	server_name: string;
+	server_status: ServerStatus;
+	/** 最後の取得に失敗し、前回受け取った値を出している。 */
+	failed: boolean;
+};
+
+/** 更新一覧(docs/spec/screens.md の ③)の 1 行。 */
+export type UpdateRow =
+	| (UpdateRowBase & { kind: "package" } & PackageUpdate)
+	| (UpdateRowBase & {
+			kind: "container";
+			/** 「プロジェクト / サービス」。Compose 外はコンテナ名。 */
+			name: string;
+			image: string;
+	  });
+
+export type UpdatesResponse = {
+	now: string;
+	/** 絞り込みの選択肢。有効なサーバーすべて(行の無いサーバーも含む)。 */
+	servers: { id: string; display_name: string }[];
+	items: UpdateRow[];
+};
+
 export type MeResponse = { email: string; role: "viewer" | "operator" };

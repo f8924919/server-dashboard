@@ -4,6 +4,7 @@ import type { MeResponse } from "../shared/api";
 import { getJson } from "./api";
 import { Dashboard } from "./pages/Dashboard";
 import { ServerDetail } from "./pages/ServerDetail";
+import { Updates } from "./pages/Updates";
 
 export function App() {
 	return (
@@ -13,10 +14,7 @@ export function App() {
 				<Routes>
 					<Route path="/" element={<Dashboard />} />
 					<Route path="/servers/:id" element={<ServerDetail />} />
-					<Route
-						path="/updates"
-						element={<Placeholder title="更新" what="全サーバーの更新の一覧" />}
-					/>
+					<Route path="/updates" element={<Updates />} />
 					<Route
 						path="/settings"
 						element={<Placeholder title="設定" what="サーバーの登録と無効化" />}
