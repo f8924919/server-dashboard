@@ -14,7 +14,7 @@ import (
 )
 
 // PackagesTimeout は、パッケージの収集全体の締め切り。
-// needs-restarting などを含めて、systemd の TimeoutStartSec(2 分)の中で終わるように。
+// needs-restarting、コンテナ、送信を含めて、systemd の TimeoutStartSec(3 分)の中で終わるように。
 const PackagesTimeout = 60 * time.Second
 
 // Packages は、更新できるパッケージを集める。manager は設定の package_manager(apt か dnf)。

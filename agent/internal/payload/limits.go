@@ -15,6 +15,11 @@ const (
 	MaxDisks      = 64
 	MaxErrors     = 20
 	MaxUpgradable = 2000
+	// MaxContainerItems と MaxRepoDigests は、containers.items と、その repo_digests の上限。
+	MaxContainerItems = 500
+	MaxRepoDigests    = 16
+	// MaxTimestamp は、時刻の文字列の上限。
+	MaxTimestamp = 64
 
 	// MaxBodyBytes は、Worker が受け付ける本文の上限(256 KiB)。
 	MaxBodyBytes = 256 * 1024
@@ -117,7 +122,11 @@ func Sanitize(p *Payload) {
 		d.UsedBytes = clampUint(d.UsedBytes)
 	}
 
-	if pk := p.Packages.Value; pk != nil {
+	pk := p.Packages.Value
+	if !p.Packages.Present {
+		pk = nil
+	}
+	if pk != nil {
 		if pk.Upgradable == nil {
 			pk.Upgradable = []PackageUpdate{}
 		}
@@ -132,12 +141,55 @@ func Sanitize(p *Payload) {
 			str(fmt.Sprintf("upgradable[%d].current", i), &u.Current, MaxString)
 			str(fmt.Sprintf("upgradable[%d].candidate", i), &u.Candidate, MaxString)
 		}
-		// 本文全体が上限を超えるなら、一覧を後ろ(セキュリティでないもの)から減らす。
-		if size := bodySize(p); size > targetBodyBytes {
-			before := len(pk.Upgradable)
-			pk.Upgradable = fitUpgradable(p, pk.Upgradable)
-			note("packages", "本文が %d バイトになるので、更新できるパッケージ %d 件のうち、セキュリティを先に %d 件だけを送る", size, before, len(pk.Upgradable))
+	}
+
+	ct := p.Containers.Value
+	if !p.Containers.Present {
+		ct = nil
+	}
+	if ct != nil {
+		if ct.Items == nil {
+			ct.Items = []Container{}
 		}
+		sortRunningFirst(ct.Items)
+		if n := len(ct.Items); n > MaxContainerItems {
+			ct.Items = ct.Items[:MaxContainerItems]
+			note("containers", "コンテナが %d 個あったので、稼働中を先に %d 個だけを送る", n, MaxContainerItems)
+		}
+		optStr := func(field string, s *string) {
+			if s != nil {
+				str(field, s, MaxString)
+			}
+		}
+		for i := range ct.Items {
+			c := &ct.Items[i]
+			str(fmt.Sprintf("containers[%d].name", i), &c.Name, MaxString)
+			optStr(fmt.Sprintf("containers[%d].compose_project", i), c.ComposeProject)
+			optStr(fmt.Sprintf("containers[%d].compose_service", i), c.ComposeService)
+			str(fmt.Sprintf("containers[%d].image", i), &c.Image, MaxString)
+			str(fmt.Sprintf("containers[%d].image_id", i), &c.ImageID, MaxString)
+			str(fmt.Sprintf("containers[%d].state", i), &c.State, MaxString)
+			if c.StartedAt != nil && (len(*c.StartedAt) > MaxTimestamp || !isTimestamp(*c.StartedAt)) {
+				note("limits", "containers[%d].started_at が時刻でないので null にした", i)
+				c.StartedAt = nil
+			}
+			if c.RepoDigests == nil {
+				c.RepoDigests = []string{}
+			}
+			if n := len(c.RepoDigests); n > MaxRepoDigests {
+				c.RepoDigests = c.RepoDigests[:MaxRepoDigests]
+				note("limits", "containers[%d].repo_digests が %d 個あったので、先頭の %d 個だけを送る", i, n, MaxRepoDigests)
+			}
+			for j := range c.RepoDigests {
+				str(fmt.Sprintf("containers[%d].repo_digests[%d]", i, j), &c.RepoDigests[j], MaxString)
+			}
+		}
+	}
+
+	// 本文全体が上限を超えるなら、一覧を減らす。packages と containers の有無とは無関係に、
+	// セキュリティの更新と稼働中のコンテナを最後まで残す順で減らす(docs/spec/ingest-api.md)。
+	if size := bodySize(p); size > targetBodyBytes {
+		fitBody(p, pk, ct, size, note)
 	}
 
 	all := append(p.Errors, notes...)
@@ -174,20 +226,95 @@ func bodySize(p *Payload) int {
 	return len(b)
 }
 
-// fitUpgradable は、本文が targetBodyBytes に収まる最大の件数まで、先頭から残す(二分探索)。
-func fitUpgradable(p *Payload, us []PackageUpdate) []PackageUpdate {
-	pk := p.Packages.Value
-	lo, hi := 0, len(us)
-	for lo < hi {
-		mid := (lo + hi + 1) / 2
-		pk.Upgradable = us[:mid]
-		if bodySize(p) <= targetBodyBytes {
-			lo = mid
-		} else {
-			hi = mid - 1
+// isTimestamp は、Worker と同じく、時差の付いた RFC 3339 の時刻かを見る。
+func isTimestamp(s string) bool {
+	_, err := time.Parse(time.RFC3339Nano, s)
+	return err == nil
+}
+
+// sortRunningFirst は、稼働中のコンテナを先に並べる。同じ区分の中の順は変えない。
+// 画面の並びは Worker が決めるので、ここでの順は、減らすときの優先順だけに使う。
+func sortRunningFirst(cs []Container) {
+	sort.SliceStable(cs, func(i, j int) bool { return cs[i].State == "running" && cs[j].State != "running" })
+}
+
+// fitBody は、本文が targetBodyBytes に収まるまで、次の順で一覧の後ろを減らす。
+//  1. upgradable のセキュリティでないもの
+//  2. 停止中のコンテナ
+//  3. upgradable のセキュリティが不明のもの
+//  4. 稼働中のコンテナ
+//  5. upgradable のセキュリティのもの
+//
+// 各段では、収まる最大の件数を二分探索で探す。収まらなければその区分を空にして次の段へ進む。
+func fitBody(p *Payload, pk *Packages, ct *Containers, size int, note func(source, format string, args ...any)) {
+	var ups []PackageUpdate
+	var secN, unkN int
+	if pk != nil {
+		ups = pk.Upgradable
+		for _, u := range ups {
+			switch securityRank(u.Security) {
+			case 0:
+				secN++
+			case 1:
+				unkN++
+			}
 		}
 	}
-	return us[:lo]
+	var cs []Container
+	var runN int
+	if ct != nil {
+		cs = ct.Items
+		for _, c := range cs {
+			if c.State == "running" {
+				runN++
+			}
+		}
+	}
+	setUps := func(n int) { pk.Upgradable = ups[:n] }
+	setCs := func(n int) { ct.Items = cs[:n] }
+
+	type stage struct {
+		set    func(int)
+		lo, hi int
+	}
+	var stages []stage
+	if pk != nil {
+		stages = append(stages, stage{setUps, secN + unkN, len(ups)})
+	}
+	if ct != nil {
+		stages = append(stages, stage{setCs, runN, len(cs)})
+	}
+	if pk != nil {
+		stages = append(stages, stage{setUps, secN, secN + unkN})
+	}
+	if ct != nil {
+		stages = append(stages, stage{setCs, 0, runN})
+	}
+	if pk != nil {
+		stages = append(stages, stage{setUps, 0, secN})
+	}
+	for _, st := range stages {
+		if bodySize(p) <= targetBodyBytes {
+			break
+		}
+		lo, hi := st.lo, st.hi
+		for lo < hi {
+			mid := (lo + hi + 1) / 2
+			st.set(mid)
+			if bodySize(p) <= targetBodyBytes {
+				lo = mid
+			} else {
+				hi = mid - 1
+			}
+		}
+		st.set(lo)
+	}
+	if pk != nil && len(pk.Upgradable) < len(ups) {
+		note("packages", "本文が %d バイトになるので、更新できるパッケージ %d 件のうち、セキュリティを先に %d 件だけを送る", size, len(ups), len(pk.Upgradable))
+	}
+	if ct != nil && len(ct.Items) < len(cs) {
+		note("containers", "本文が %d バイトになるので、コンテナ %d 個のうち、稼働中を先に %d 個だけを送る", size, len(cs), len(ct.Items))
+	}
 }
 
 // Validate は、payload が Worker の制限に収まっているかを確かめる。テストと、送る前の最後の確認に使う。
@@ -266,10 +393,8 @@ func Validate(p *Payload) error {
 			strMax(fmt.Sprintf("upgradable[%d].candidate", i), u.Candidate, MaxString)
 		}
 	}
-	if size := bodySize(p); size > MaxBodyBytes {
-		bad("本文が %d バイトで、上限 %d を超える", size, MaxBodyBytes)
-	}
-	if c := p.Containers; c != nil {
+	if p.Containers.Present && p.Containers.Value != nil {
+		c := p.Containers.Value
 		switch c.Runtime {
 		case "podman", "none":
 			if c.Supported || len(c.Items) != 0 {
@@ -285,6 +410,36 @@ func Validate(p *Payload) error {
 		if c.Items == nil {
 			bad("containers.items が null")
 		}
+		if len(c.Items) > MaxContainerItems {
+			bad("containers.items が %d 個を超える", MaxContainerItems)
+		}
+		for i, it := range c.Items {
+			strMax(fmt.Sprintf("containers[%d].name", i), it.Name, MaxString)
+			if it.ComposeProject != nil {
+				strMax(fmt.Sprintf("containers[%d].compose_project", i), *it.ComposeProject, MaxString)
+			}
+			if it.ComposeService != nil {
+				strMax(fmt.Sprintf("containers[%d].compose_service", i), *it.ComposeService, MaxString)
+			}
+			strMax(fmt.Sprintf("containers[%d].image", i), it.Image, MaxString)
+			strMax(fmt.Sprintf("containers[%d].image_id", i), it.ImageID, MaxString)
+			strMax(fmt.Sprintf("containers[%d].state", i), it.State, MaxString)
+			if it.StartedAt != nil && (len(*it.StartedAt) > MaxTimestamp || !isTimestamp(*it.StartedAt)) {
+				bad("containers[%d].started_at が時刻でない", i)
+			}
+			if it.RepoDigests == nil {
+				bad("containers[%d].repo_digests が null", i)
+			}
+			if len(it.RepoDigests) > MaxRepoDigests {
+				bad("containers[%d].repo_digests が %d 個を超える", i, MaxRepoDigests)
+			}
+			for j, d := range it.RepoDigests {
+				strMax(fmt.Sprintf("containers[%d].repo_digests[%d]", i, j), d, MaxString)
+			}
+		}
+	}
+	if size := bodySize(p); size > MaxBodyBytes {
+		bad("本文が %d バイトで、上限 %d を超える", size, MaxBodyBytes)
 	}
 	return errors.Join(errs...)
 }

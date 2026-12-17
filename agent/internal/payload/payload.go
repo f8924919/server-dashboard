@@ -9,14 +9,14 @@ const SchemaVersion = 1
 
 // Payload は、取り込み API の本文。
 type Payload struct {
-	SchemaVersion int            `json:"schema_version"`
-	AgentVersion  string         `json:"agent_version"`
-	CollectedAt   string         `json:"collected_at"`
-	Host          Host           `json:"host"`
-	Resources     Resources      `json:"resources"`
-	Packages      PackagesField  `json:"packages,omitzero"`
-	Containers    *Containers    `json:"containers,omitempty"`
-	Errors        []CollectError `json:"errors,omitempty"`
+	SchemaVersion int             `json:"schema_version"`
+	AgentVersion  string          `json:"agent_version"`
+	CollectedAt   string          `json:"collected_at"`
+	Host          Host            `json:"host"`
+	Resources     Resources       `json:"resources"`
+	Packages      PackagesField   `json:"packages,omitzero"`
+	Containers    ContainersField `json:"containers,omitzero"`
+	Errors        []CollectError  `json:"errors,omitempty"`
 }
 
 // Host は、ホストの情報。
@@ -45,11 +45,23 @@ type Disk struct {
 	UsedBytes  uint64 `json:"used_bytes"`
 }
 
-// Containers は、コンテナの実行環境と一覧。この段階では docker の一覧はまだ集めない。
+// Containers は、コンテナの実行環境と一覧。
 type Containers struct {
-	Runtime   string `json:"runtime"`
-	Supported bool   `json:"supported"`
-	Items     []any  `json:"items"`
+	Runtime   string      `json:"runtime"`
+	Supported bool        `json:"supported"`
+	Items     []Container `json:"items"`
+}
+
+// Container は、コンテナ 1 つ。Compose 以外のコンテナでは ComposeProject と ComposeService が nil。
+type Container struct {
+	Name           string   `json:"name"`
+	ComposeProject *string  `json:"compose_project"`
+	ComposeService *string  `json:"compose_service"`
+	Image          string   `json:"image"`
+	ImageID        string   `json:"image_id"`
+	RepoDigests    []string `json:"repo_digests"`
+	State          string   `json:"state"`
+	StartedAt      *string  `json:"started_at"`
 }
 
 // CollectError は、集められなかった、または切り詰めたことの記録。
@@ -58,21 +70,27 @@ type CollectError struct {
 	Message string `json:"message"`
 }
 
-// PackagesField は、packages の 3 通り(docs/spec/ingest-api.md)を表す。
+// Section は、packages や containers の 3 通り(docs/spec/ingest-api.md)を表す。
 // Present が false なら省略(集めていない)。true で Value が nil なら null(取得失敗)。
-type PackagesField struct {
+type Section[T any] struct {
 	Present bool
-	Value   *Packages
+	Value   *T
 }
 
+// PackagesField は、packages の項目。
+type PackagesField = Section[Packages]
+
+// ContainersField は、containers の項目。
+type ContainersField = Section[Containers]
+
 // IsZero は、omitzero で省略するかを決める。
-func (f PackagesField) IsZero() bool { return !f.Present }
+func (f Section[T]) IsZero() bool { return !f.Present }
 
 // MarshalJSON は、Value を書く。nil なら null。
-func (f PackagesField) MarshalJSON() ([]byte, error) { return json.Marshal(f.Value) }
+func (f Section[T]) MarshalJSON() ([]byte, error) { return json.Marshal(f.Value) }
 
 // UnmarshalJSON は、項目があれば Present にする(null なら Value は nil)。テストで fixture を読むために使う。
-func (f *PackagesField) UnmarshalJSON(b []byte) error {
+func (f *Section[T]) UnmarshalJSON(b []byte) error {
 	f.Present = true
 	f.Value = nil
 	return json.Unmarshal(b, &f.Value)

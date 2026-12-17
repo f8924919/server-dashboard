@@ -52,8 +52,26 @@ func collectPackages(ctx context.Context, sys collect.System, manager string) (p
 	return payload.PackagesField{Present: true, Value: pk}, nil
 }
 
-// build は、設定と集めた値から payload を作る。
-func build(cfg config.Config, r collect.Result, packages payload.PackagesField, now time.Time) payload.Payload {
+// collectContainers は、設定に従ってコンテナを集める。podman と none は一覧を集めず、そのことだけを送る。
+// docker で失敗したら、containers を null にして errors に理由を書く。
+func collectContainers(ctx context.Context, cfg config.Config, docker func(context.Context, string) (*payload.Containers, error)) (payload.ContainersField, []payload.CollectError) {
+	switch cfg.ContainerRuntime {
+	case "podman", "none":
+		return payload.ContainersField{Present: true, Value: &payload.Containers{Runtime: cfg.ContainerRuntime, Supported: false, Items: []payload.Container{}}}, nil
+	}
+	socket := cfg.DockerSocket
+	if socket == "" {
+		socket = collect.DefaultDockerSocket
+	}
+	c, err := docker(ctx, socket)
+	if err != nil {
+		return payload.ContainersField{Present: true}, []payload.CollectError{{Source: "docker", Message: err.Error()}}
+	}
+	return payload.ContainersField{Present: true, Value: c}, nil
+}
+
+// build は、集めた値から payload を作る。
+func build(r collect.Result, packages payload.PackagesField, containers payload.ContainersField, now time.Time) payload.Payload {
 	p := payload.Payload{
 		SchemaVersion: payload.SchemaVersion,
 		AgentVersion:  version.String(),
@@ -61,12 +79,8 @@ func build(cfg config.Config, r collect.Result, packages payload.PackagesField, 
 		Host:          r.Host,
 		Resources:     r.Resources,
 		Packages:      packages,
+		Containers:    containers,
 		Errors:        r.Errors,
-	}
-	// docker の一覧は手順 5 で集める。それまでは containers を省略する(「集めていない」)。
-	switch cfg.ContainerRuntime {
-	case "podman", "none":
-		p.Containers = &payload.Containers{Runtime: cfg.ContainerRuntime, Supported: false, Items: []any{}}
 	}
 	payload.Sanitize(&p)
 	return p
@@ -84,7 +98,9 @@ func run(ctx context.Context, configPath string, dryRun bool) error {
 	}
 	packages, perrs := collectPackages(ctx, sys, cfg.PackageManager)
 	r.Errors = append(r.Errors, perrs...)
-	p := build(cfg, r, packages, time.Now())
+	containers, cerrs := collectContainers(ctx, cfg, collect.Docker)
+	r.Errors = append(r.Errors, cerrs...)
+	p := build(r, packages, containers, time.Now())
 	if err := payload.Validate(&p); err != nil {
 		return fmt.Errorf("送る前の確認に失敗: %w", err)
 	}

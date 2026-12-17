@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strings"
 )
 
 // Config は、/etc/server-agent/config.json の中身。
@@ -19,6 +20,8 @@ type Config struct {
 	ClientSecret string `json:"client_secret"`
 	// ContainerRuntime は docker、podman、none のどれか。自動では判定しない。
 	ContainerRuntime string `json:"container_runtime"`
+	// DockerSocket は、container_runtime が docker のときに読む Docker Engine API の socket。省くと /var/run/docker.sock。
+	DockerSocket string `json:"docker_socket,omitempty"`
 	// PackageManager は apt、dnf、none のどれか。自動では判定しない。none なら packages を送らない。
 	PackageManager string `json:"package_manager"`
 }
@@ -52,6 +55,9 @@ func (c Config) validate(send bool) error {
 	case "docker", "podman", "none":
 	default:
 		errs = append(errs, fmt.Errorf("container_runtime は docker、podman、none のどれか(%q)", c.ContainerRuntime))
+	}
+	if c.DockerSocket != "" && !strings.HasPrefix(c.DockerSocket, "/") {
+		errs = append(errs, fmt.Errorf("docker_socket は絶対パス(%q)", c.DockerSocket))
 	}
 	switch c.PackageManager {
 	case "apt", "dnf", "none":
