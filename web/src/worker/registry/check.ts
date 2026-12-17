@@ -2,7 +2,6 @@
  * Cron で、使われているイメージの参照をレジストリと照らし、image_checks と manifest_platforms に書く
  * (docs/spec/ingest-api.md の「確認(Cron、毎時)」)。判定そのものは API で読むときに行う(judge.ts)。
  */
-import { and, asc, eq, lt } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import {
 	type CheckError,
@@ -46,6 +45,14 @@ export type Group = {
 };
 
 const repoKey = (g: Group) => `${g.registry}/${g.repo}`;
+
+/** Content-Type か本文の manifests で、index かを見分ける。 */
+function looksLikeIndex(r: { mediaType: string; body?: unknown }): boolean {
+	return (
+		isIndex(r.mediaType) ||
+		(typeof r.body === "object" && r.body !== null && "manifests" in r.body)
+	);
+}
 
 /**
  * 有効なサーバーのコンテナから、(参照, arch)の組と、それぞれの手元の digest を集める。
@@ -109,15 +116,21 @@ export async function gatherGroups(d1: D1Database): Promise<Group[]> {
 /** 確かめる時期が来ているか。 */
 export function isDue(row: ImageCheck | undefined, now: Date): boolean {
 	if (!row?.checkedAt) return true;
-	const interval =
-		row.error === "unauthorized" || row.error === "not_found"
-			? SLOW_RECHECK_MS
-			: RECHECK_MS;
+	const interval = isSlow(row) ? SLOW_RECHECK_MS : RECHECK_MS;
 	return now.getTime() - Date.parse(row.checkedAt) >= interval;
 }
 
-/** 未確認を先に、次に確かめた時刻の古い順。 */
+const isSlow = (r: ImageCheck | undefined) =>
+	r?.error === "unauthorized" || r?.error === "not_found";
+
+/**
+ * 未確認を先に、次に確かめた時刻の古い順。非公開か存在しない参照は最後に回す
+ * (乗っ取られたサーバーが存在しない参照を大量に送っても、ほかの参照の確認を止めないため)。
+ */
 function dueOrder(a: ImageCheck | undefined, b: ImageCheck | undefined) {
+	const sa = isSlow(a) ? 1 : 0;
+	const sb = isSlow(b) ? 1 : 0;
+	if (sa !== sb) return sa - sb;
 	const ta = a?.checkedAt ?? "";
 	const tb = b?.checkedAt ?? "";
 	return ta < tb ? -1 : ta > tb ? 1 : 0;
@@ -172,13 +185,12 @@ export async function checkOne(
 		if (unmatched.length === 0) return { check, manifests };
 
 		if (check.platformOf !== head.digest) {
-			if (isIndex(head.mediaType)) {
-				const idx = await client.manifest(
-					g.registry,
-					g.repo,
-					head.digest,
-					"GET",
-				);
+			// Content-Type が無ければ、本文で index かを見分ける。
+			const maybeIndex = head.mediaType === "" || isIndex(head.mediaType);
+			const idx = maybeIndex
+				? await client.manifest(g.registry, g.repo, head.digest, "GET")
+				: null;
+			if (idx && looksLikeIndex(idx)) {
 				const sel = selectPlatform(idx.body, g.arch);
 				if ("error" in sel) return fail(sel.error);
 				check.platformDigest = sel.digest;
@@ -208,12 +220,7 @@ export async function checkOne(
 			};
 			try {
 				const r = await client.manifest(g.registry, g.repo, d, "GET");
-				const indexBody =
-					isIndex(r.mediaType) ||
-					(typeof r.body === "object" &&
-						r.body !== null &&
-						"manifests" in r.body);
-				if (indexBody) {
+				if (looksLikeIndex(r)) {
 					const sel = selectPlatform(r.body, g.arch);
 					if ("error" in sel) m.status = sel.error;
 					else m.platformDigest = sel.digest;
@@ -228,15 +235,16 @@ export async function checkOne(
 			known.set(manifestKey(m.repo, m.digest, m.arch), m);
 		}
 
-		// 手元の digest がどれもレジストリに無く、image_id が config の digest(従来の保存方式)なら、config を取る。
+		// 従来の保存方式(image_id が config の digest)で、手元の arch の manifest が一致しないなら、
+		// config を取って中身で比べる(manifest の形だけが変わった場合と、手元の digest が消えた場合)。
 		const needConfig = unmatched.some(
 			(l) =>
 				!l.digests.has(platform) &&
 				!l.digests.has(l.imageId) &&
-				[...l.digests].every(
+				![...l.digests].some(
 					(d) =>
-						known.get(manifestKey(repoKey(g), d, g.arch))?.status ===
-						"not_found",
+						known.get(manifestKey(repoKey(g), d, g.arch))?.platformDigest ===
+						platform,
 				),
 		);
 		if (needConfig && !check.configDigest) {
@@ -257,49 +265,48 @@ export async function runImageChecks(
 	now: Date,
 	budget = REQUEST_BUDGET,
 ): Promise<{ checked: number; due: number; used: number }> {
-	const db = drizzle(d1);
 	const nowIso = now.toISOString();
 	const groups = await gatherGroups(d1);
 
+	// D1 の 1 回の起動あたりのクエリの数を抑えるため、行ごとではなく json_each で 1 文にまとめる。
 	// 使われている参照と手元の digest の seen_at を今にし、使われなくなって久しい行を消す。
-	const writes: Parameters<typeof db.batch>[0][number][] = [];
-	for (const g of groups) {
-		writes.push(
-			db
-				.insert(imageChecks)
-				.values({ ref: g.ref, arch: g.arch, seenAt: nowIso })
-				.onConflictDoUpdate({
-					target: [imageChecks.ref, imageChecks.arch],
-					set: { seenAt: nowIso },
-				}),
-		);
-		for (const d of new Set(g.locals.flatMap((l) => [...l.digests]))) {
-			writes.push(
-				db
-					.update(manifestPlatforms)
-					.set({ seenAt: nowIso })
-					.where(
-						and(
-							eq(manifestPlatforms.repo, repoKey(g)),
-							eq(manifestPlatforms.digest, d),
-							eq(manifestPlatforms.arch, g.arch),
-						),
-					),
-			);
-		}
-	}
+	const seenChecks = groups.map((g) => [g.ref, g.arch]);
+	const seenManifests = [
+		...new Set(
+			groups.flatMap((g) =>
+				g.locals.flatMap((l) =>
+					[...l.digests].map((d) => manifestKey(repoKey(g), d, g.arch)),
+				),
+			),
+		),
+	];
 	const cutoff = new Date(now.getTime() - RETENTION_MS).toISOString();
-	writes.push(db.delete(imageChecks).where(lt(imageChecks.seenAt, cutoff)));
-	writes.push(
-		db.delete(manifestPlatforms).where(lt(manifestPlatforms.seenAt, cutoff)),
-	);
-	const [first, ...rest] = writes;
-	if (first) await db.batch([first, ...rest]);
+	await d1.batch([
+		d1
+			.prepare(
+				`INSERT INTO image_checks (ref, arch, seen_at)
+				SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), ?2 FROM json_each(?1) WHERE true
+				ON CONFLICT (ref, arch) DO UPDATE SET seen_at = excluded.seen_at`,
+			)
+			.bind(JSON.stringify(seenChecks), nowIso),
+		d1
+			.prepare(
+				`UPDATE manifest_platforms SET seen_at = ?2
+				WHERE (repo || char(10) || digest || char(10) || arch) IN (SELECT value FROM json_each(?1))`,
+			)
+			.bind(JSON.stringify(seenManifests), nowIso),
+		d1.prepare("DELETE FROM image_checks WHERE seen_at < ?1").bind(cutoff),
+		d1
+			.prepare("DELETE FROM manifest_platforms WHERE seen_at < ?1")
+			.bind(cutoff),
+	]);
 
+	const db = drizzle(d1);
 	const rows = new Map(
-		(
-			await db.select().from(imageChecks).orderBy(asc(imageChecks.checkedAt))
-		).map((r) => [checkKey(r.ref, r.arch), r]),
+		(await db.select().from(imageChecks)).map((r) => [
+			checkKey(r.ref, r.arch),
+			r,
+		]),
 	);
 	const known = new Map(
 		(await db.select().from(manifestPlatforms)).map((m) => [
@@ -317,8 +324,12 @@ export async function runImageChecks(
 		);
 
 	const client = new RegistryClient(fetcher, budget);
-	let checked = 0;
+	/** 回数制限(429)を返したレジストリには、この回はもう送らない。 */
+	const limited = new Set<Registry>();
+	const checks: (Outcome["check"] & { ref: string; arch: string })[] = [];
+	const newManifests: ManifestPlatform[] = [];
 	for (const g of due) {
+		if (limited.has(g.registry)) continue;
 		if (client.remaining < maxRequests(client, g)) break;
 		let out: Outcome;
 		try {
@@ -333,18 +344,40 @@ export async function runImageChecks(
 			if (e instanceof BudgetExhausted) break;
 			throw e;
 		}
-		const stmts: Parameters<typeof db.batch>[0][number][] = [
-			db
-				.update(imageChecks)
-				.set(out.check)
-				.where(and(eq(imageChecks.ref, g.ref), eq(imageChecks.arch, g.arch))),
-			...out.manifests.map((m) =>
-				db.insert(manifestPlatforms).values(m).onConflictDoNothing(),
-			),
-		];
-		const [s0, ...sr] = stmts;
-		if (s0) await db.batch([s0, ...sr]);
-		checked++;
+		if (out.check.error === "rate_limited") limited.add(g.registry);
+		checks.push({ ...out.check, ref: g.ref, arch: g.arch });
+		newManifests.push(...out.manifests);
 	}
-	return { checked, due: due.length, used: client.used };
+
+	if (checks.length > 0) {
+		await d1.batch([
+			d1
+				.prepare(
+					`INSERT INTO image_checks (ref, arch, head_digest, head_at, platform_digest, platform_of, config_digest, checked_at, error, seen_at)
+					SELECT json_extract(value, '$.ref'), json_extract(value, '$.arch'),
+						json_extract(value, '$.headDigest'), json_extract(value, '$.headAt'),
+						json_extract(value, '$.platformDigest'), json_extract(value, '$.platformOf'),
+						json_extract(value, '$.configDigest'), json_extract(value, '$.checkedAt'),
+						json_extract(value, '$.error'), ?2
+					FROM json_each(?1) WHERE true
+					ON CONFLICT (ref, arch) DO UPDATE SET
+						head_digest = excluded.head_digest, head_at = excluded.head_at,
+						platform_digest = excluded.platform_digest, platform_of = excluded.platform_of,
+						config_digest = excluded.config_digest, checked_at = excluded.checked_at,
+						error = excluded.error`,
+				)
+				.bind(JSON.stringify(checks), nowIso),
+			d1
+				.prepare(
+					`INSERT INTO manifest_platforms (repo, digest, arch, status, platform_digest, fetched_at, seen_at)
+					SELECT json_extract(value, '$.repo'), json_extract(value, '$.digest'), json_extract(value, '$.arch'),
+						json_extract(value, '$.status'), json_extract(value, '$.platformDigest'),
+						json_extract(value, '$.fetchedAt'), json_extract(value, '$.seenAt')
+					FROM json_each(?1) WHERE true
+					ON CONFLICT (repo, digest, arch) DO NOTHING`,
+				)
+				.bind(JSON.stringify(newManifests)),
+		]);
+	}
+	return { checked: checks.length, due: due.length, used: client.used };
 }

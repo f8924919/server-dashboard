@@ -55,6 +55,9 @@ export class FakeRegistry {
 		});
 	}
 
+	/** Content-Type を返さないレジストリのふり。 */
+	noContentType = false;
+
 	count(part: string) {
 		return this.log.filter((l) => l.includes(part)).length;
 	}
@@ -62,6 +65,9 @@ export class FakeRegistry {
 	fetch: Fetcher = async (req) => {
 		const u = new URL(req.url);
 		this.log.push(`${req.method} ${req.url}`);
+		// 転送に従わず、締め切りを付けて送ること(docs/spec/ingest-api.md)。
+		if (req.redirect !== "manual") throw new Error("redirect が manual でない");
+		if (!req.signal) throw new Error("締め切りが無い");
 		for (const f of this.failures) {
 			if (req.url.includes(f.match) && (!f.method || f.method === req.method)) {
 				return new Response(null, { status: f.status });
@@ -88,10 +94,10 @@ export class FakeRegistry {
 			: this.tags.get(u.hostname)?.get(repo)?.get(reference);
 		const stored = digest ? this.blobs.get(digest) : undefined;
 		if (!digest || !stored) return new Response(null, { status: 404 });
-		const headers = {
-			"Content-Type": stored.mediaType,
+		const headers: Record<string, string> = {
 			"Docker-Content-Digest": digest,
 		};
+		if (!this.noContentType) headers["Content-Type"] = stored.mediaType;
 		return req.method === "HEAD"
 			? new Response(null, { headers })
 			: new Response(JSON.stringify(stored.body), { headers });

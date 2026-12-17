@@ -368,3 +368,56 @@ describe("集める対象と片付け", () => {
 		expect(after?.n).toBe(0);
 	});
 });
+
+describe("評価の指摘(実装後)", () => {
+	it("manifest だけが変わり config が同じなら、config を取って最新にする(C4)", async () => {
+		await ingest("rc-arm", "arm64", [{}]);
+		const r = registry({ head: H, arm: P_NEW });
+		r.manifest(P_NEW, C_OLD); // 中身は同じ
+		await runImageChecks(env.DB, r.fetch, T0);
+		expect((await updates("rc-arm")).items[0]?.update.status).toBe("latest");
+		expect(
+			r.count(`GET https://${HUB}/v2/library/nginx/manifests/${P_NEW}`),
+		).toBe(1);
+	});
+
+	it("非公開か存在しない参照は後ろに回し、ほかの参照の確認を止めない(C3)", async () => {
+		await ingest("rc-arm", "arm64", [
+			{
+				name: "a",
+				image: "ghcr.io/x/gone",
+				repo_digests: [`ghcr.io/x/gone@${L}`],
+			},
+			{ name: "b" },
+		]);
+		const r = registry({ head: L, arm: P_OLD });
+		r.failures.push({ match: "ghcr.io/v2/x/gone", status: 404 });
+		await runImageChecks(env.DB, r.fetch, T0);
+		// 1 日後、どちらも期限が来ているが、予算は 1 つ分だけ。古い 404 の行より、ほかの行を先に。
+		const res = await runImageChecks(env.DB, r.fetch, at(SLOW_RECHECK_MS), 8);
+		expect(res.checked).toBe(1);
+		const row = await env.DB.prepare(
+			"SELECT checked_at FROM image_checks WHERE ref LIKE 'docker.io/%'",
+		).first<{ checked_at: string }>();
+		expect(row?.checked_at).toBe(at(SLOW_RECHECK_MS).toISOString());
+	});
+
+	it("429 を返したレジストリには、その回はもう送らない(S3)", async () => {
+		await ingest("rc-arm", "arm64", [
+			{ name: "a" },
+			{ name: "b", image: "redis", repo_digests: [`redis@${L}`] },
+		]);
+		const r = registry({ head: L, arm: P_OLD });
+		r.failures.push({ match: HUB, status: 429 });
+		await runImageChecks(env.DB, r.fetch, T0);
+		expect(r.count(HUB)).toBe(1);
+	});
+
+	it("Content-Type が無くても、本文で index を見分ける(S4)", async () => {
+		await ingest("rc-arm", "arm64", [{}]);
+		const r = registry({ head: H, arm: P_OLD, amd: A_NEW });
+		r.noContentType = true;
+		await runImageChecks(env.DB, r.fetch, T0);
+		expect((await updates("rc-arm")).items[0]?.update.status).toBe("latest");
+	});
+});

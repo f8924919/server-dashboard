@@ -142,14 +142,14 @@ Content-Type: application/json
 ### 確認(Cron、毎時)
 
 - 有効なサーバーのコンテナから、(参照, サーバーの `host.arch`)の組を集める。`repo_digests` が空のもの、正規化できないもの、一覧に無いレジストリのものは問い合わせない。
-- `image_checks` の行のうち、確かめてから 50 分を過ぎたものを、まだ確かめていないもの、古いものの順に確かめる。`unauthorized` と `not_found` で終わったものは 24 時間おき。1 回の Cron の外への要求は 40 回まで(Workers の無料プランの上限 50 に収める)。参照を始める前に、その参照の最大の回数が残っていることを確かめる。
+- `image_checks` の行のうち、確かめてから 50 分を過ぎたものを、まだ確かめていないもの、古いものの順に確かめる。`unauthorized` と `not_found` で終わったものは 24 時間おきで、ほかのものの後に回す(存在しない参照を大量に送られても、ほかの参照の確認を止めないため)。回数制限(429)を返したレジストリには、その回はもう送らない。1 回の Cron の外への要求は 40 回まで(Workers の無料プランの上限 50 に収める)。参照を始める前に、その参照の最大の回数が残っていることを確かめる。
 - 1 つの参照の確認:
   1. 匿名で HEAD を送り、401 の challenge から token を取る(scope は自分で作る)。challenge と token は Cron の中で使い回す。
   2. token 付きで、タグの manifest に HEAD を送る(Accept は OCI と Docker の index と manifest)。`Docker-Content-Digest` をタグの digest として必ず保存する。
   3. どのコンテナでも、タグの digest が手元の digest と一致すれば、ここで終わる。
-  4. 一致しないものがあれば、タグの index を GET し、`os` が linux で `architecture` が `host.arch` の manifest の digest を取る(タグが単一の manifest なら、その digest)。候補が無ければ `no_platform`、複数なら `ambiguous_platform`。
+  4. 一致しないものがあれば、タグの index を GET し(Content-Type が無ければ本文で index かを見分ける)、`os` が linux で `architecture` が `host.arch` の manifest の digest を取る(タグが単一の manifest なら、その digest)。候補が無ければ `no_platform`、複数なら `ambiguous_platform`。
   5. 手元の digest のうち、まだ調べていないものを digest で GET し、同じ arch の manifest の digest を取る。digest で取った中身は変わらないので、`manifest_platforms` に保存して使い回す。
-  6. 手元の digest がレジストリから消えていて(404)、`image_id` が手元の digest のどれとも違う(従来の保存方式で、`image_id` は config の digest)なら、4 の manifest を GET して config の digest を保存する。
+  6. 手元の digest の arch の manifest がどれも 4 と一致せず、`image_id` が手元の digest のどれとも違う(従来の保存方式で、`image_id` は config の digest)なら、4 の manifest を GET して config の digest を保存する。manifest の形だけが変わった場合(media type の変換、圧縮の違い)と、手元の digest がレジストリから消えた場合に、中身で比べるため。
 - 転送(3xx)には従わない。1 つの要求の締め切りは 10 秒、本文は 256 KiB まで。
 - 失敗の区分: `unauthorized`(token を付けても 401 / 403)、`not_found`(404)、`rate_limited`(429)、`realm_not_allowed`、`no_platform`、`ambiguous_platform`、`http`、`network`。
 - 使われなくなって 7 日たった参照の行は消す。
@@ -170,8 +170,10 @@ Content-Type: application/json
 | タグの digest が手元の digest にある | 最新 |
 | 今のタグの digest について、arch の manifest の digest が無い | 判定不能(理由)か確認待ち |
 | arch の manifest の digest が手元の digest にある | 最新 |
-| 手元の digest の、同じ arch の manifest の digest が分かっている | 一致すれば最新(index だけが変わった)、違えば更新あり |
-| 手元の digest がレジストリに無く、config の digest がある | `image_id` と一致すれば最新、違えば更新あり |
+| 手元の digest のどれかの、同じ arch の manifest の digest が一致する | 最新(index だけが変わった) |
+| まだ調べていない手元の digest がある | 判定不能(理由)か確認待ち |
+| `image_id` が手元の digest のどれとも違い、config の digest がある | `image_id` と一致すれば最新、違えば更新あり |
+| 手元の digest の、同じ arch の manifest の digest が分かっていて、違う | 更新あり |
 | それ以外 | 判定不能(手元のイメージの情報がレジストリに無い) |
 
 - タグの digest を最後に確かめたのが 24 時間より前か、最後の確認が失敗していれば、確かめた時刻を添える。

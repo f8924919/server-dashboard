@@ -88,32 +88,29 @@ export function judge(
 	if (local.has(row.platformDigest)) return result("latest");
 
 	// 手元の digest の、同じ arch の manifest と比べる(index だけが変わった場合を最新にする)。
-	let known = false;
-	let allGone = true;
+	let unchecked = 0;
+	let differs = false;
 	for (const d of local) {
 		const m = manifests.get(manifestKey(`${p.registry}/${p.repo}`, d, arch));
-		if (!m) {
-			allGone = false;
-			continue;
-		}
-		if (m.status === "ok" && m.platformDigest) {
-			known = true;
-			allGone = false;
+		if (!m) unchecked++;
+		else if (m.status === "ok" && m.platformDigest) {
 			if (m.platformDigest === row.platformDigest) return result("latest");
-		} else if (m.status !== "not_found") {
-			allGone = false;
+			differs = true;
 		}
+		// not_found、no_platform、ambiguous_platform は、比べる材料にならない
 	}
-	if (known) return result("available");
-
-	// 手元の digest がレジストリから消えた。従来の保存方式(image_id が config の digest)なら config で比べる。
-	if (allGone && !local.has(item.image_id) && row.configDigest) {
-		return result(row.configDigest === item.image_id ? "latest" : "available");
-	}
-	if (!allGone) {
+	// 調べていない手元の digest が残る間は、決めない(別の digest が同じ中身を指すことがある)。
+	if (unchecked > 0) {
 		return errorReason
 			? unknown(errorReason, row.checkedAt)
 			: { status: "pending", reason: null, checked_at: null };
 	}
+	// 従来の保存方式(image_id が config の digest)なら、config で中身を比べる。
+	// manifest の形だけが変わった(media type の変換、圧縮の違いなど)場合を最新にする。
+	const configComparable = !local.has(item.image_id) && row.configDigest;
+	if (configComparable) {
+		return result(row.configDigest === item.image_id ? "latest" : "available");
+	}
+	if (differs) return result("available");
 	return unknown("手元のイメージの情報がレジストリに無い", row.checkedAt);
 }

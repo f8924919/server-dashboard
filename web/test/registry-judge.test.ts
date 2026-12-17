@@ -167,6 +167,35 @@ describe("最新と言えないとき(B1)", () => {
 	});
 });
 
+describe("評価の指摘(実装後)", () => {
+	it("手元の index にその arch が無ければ、確認待ちで止まらず判定不能(C1)", () => {
+		for (const status of ["no_platform", "ambiguous_platform"] as const) {
+			const got = run(item({ image_id: L }), check(), [
+				mp(L, { status, platformDigest: null }),
+			]);
+			expect(got.status, status).toBe("unknown");
+		}
+	});
+	it("manifest の形だけが変わり、config は同じなら最新(従来の保存方式)(C4)", () => {
+		expect(run(item(), check({ configDigest: C_OLD }), [mp(L)]).status).toBe(
+			"latest",
+		);
+	});
+	it("config も違えば更新あり(C4)", () => {
+		expect(run(item(), check({ configDigest: C_NEW }), [mp(L)]).status).toBe(
+			"available",
+		);
+	});
+	it("調べていない手元の digest が残る間は、確認待ち(S1)", () => {
+		const other = dg("e");
+		expect(
+			run(item({ repo_digests: [`nginx@${L}`, `nginx@${other}`] }), check(), [
+				mp(L),
+			]).status,
+		).toBe("pending");
+	});
+});
+
 describe("判定不能と確認待ち", () => {
 	const cases: [string, Partial<JudgeInput>, string][] = [
 		["タグが外れた", { image: `sha256:${"a".repeat(64)}` }, "タグが無い"],
