@@ -85,9 +85,9 @@ function diskUsedMaxRatio(disks: DiskUsage[]): number | null {
 	return max;
 }
 
-type SnapshotRow = typeof snapshots.$inferSelect;
+export type SnapshotRow = typeof snapshots.$inferSelect;
 
-const SECURITY_ORDER = (s: boolean | null) =>
+export const SECURITY_ORDER = (s: boolean | null) =>
 	s === true ? 0 : s === null ? 1 : 2;
 
 /** 詳細の並び: セキュリティ(true、不明、false)、名前の順。 */
@@ -98,7 +98,7 @@ export function comparePackages(a: PackageUpdate, b: PackageUpdate): number {
 	);
 }
 
-const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+export const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** 詳細の並び: Compose のプロジェクト(Compose 外は最後)、サービス、コンテナ名の順。 */
 export function compareContainers(a: ContainerItem, b: ContainerItem): number {
@@ -253,18 +253,26 @@ function toSnapshot(row: SnapshotRow, lookups: Lookups, now: Date) {
 	};
 }
 
+/** 有効なサーバーと最新の受信、判定に使う表。 */
+export async function loadEnabled(d1: D1Database) {
+	const [rows, lookups] = await Promise.all([
+		drizzle(d1)
+			.select()
+			.from(servers)
+			.leftJoin(snapshots, eq(snapshots.serverId, servers.id))
+			.where(eq(servers.enabled, true))
+			.orderBy(asc(servers.displayName)),
+		loadLookups(d1),
+	]);
+	return { rows, lookups };
+}
+
 /** 有効なサーバーの一覧。無効化したサーバーは出さない(docs/spec/screens.md の ④)。 */
 export async function listServers(
 	d1: D1Database,
 	now: Date,
 ): Promise<ServerListResponse> {
-	const rows = await drizzle(d1)
-		.select()
-		.from(servers)
-		.leftJoin(snapshots, eq(snapshots.serverId, servers.id))
-		.where(eq(servers.enabled, true))
-		.orderBy(asc(servers.displayName));
-	const lookups = await loadLookups(d1);
+	const { rows, lookups } = await loadEnabled(d1);
 
 	const list: ServerSummary[] = rows.map(({ servers: s, snapshots: snap }) => ({
 		id: s.id,
