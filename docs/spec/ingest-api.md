@@ -49,6 +49,7 @@ Content-Type: application/json
   },
   "containers": {
     "runtime": "docker",
+    "supported": true,
     "items": [
       {
         "name": "app-web-1",
@@ -66,6 +67,7 @@ Content-Type: application/json
 ```
 
 - `packages`、`containers` は、取得できなかったとき `null` にして、`errors` に理由を入れる(例: `[{"source": "docker", "message": "permission denied"}]`)。Worker は、前回の値を「取得失敗」として扱い、消さない。
+- `containers.supported` は、エージェントがそのサーバーのコンテナの実行環境に対応しているか。MVP の Podman のサーバーでは `runtime: "podman"`、`supported: false`、`items: []` を送り、画面は「未対応」と表示する(取得の失敗とは区別する)。
 - `packages.manager` は `apt` か `dnf`。`security` は、apt では取得元が `-security` のリポジトリか、dnf では `dnf updateinfo` でセキュリティの更新に挙がっているかで決める。判定できなければ `null`。
 - `reboot_required` は、Ubuntu では `/var/run/reboot-required` の有無、dnf の系統では `needs-restarting -r` の結果。判定できなければ `null`。
 - `compose_project` と `compose_service` は、コンテナのラベル `com.docker.compose.project` と `com.docker.compose.service` から取る。Compose 以外のコンテナでは `null`。Compose のファイルの場所や環境変数は送らない。

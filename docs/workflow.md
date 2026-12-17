@@ -68,6 +68,7 @@ PR と `main` への push で動かす。
 5. パッケージとコンテナの収集、レジストリの照合、更新一覧。
 6. 設定画面(サーバーの登録)。
 7. Cloudflare の設定(Access のアプリとポリシー、ドメイン)、デプロイの自動化。
-8. 実サーバーへの導入: AlmaLinux で試し、Ubuntu、Oracle Linux(VPS)の順に広げる。
+8. 実サーバーへの導入: AlmaLinux と VPS で試し、Ubuntu に広げる。
+9. MVP の後: Podman への対応(AlmaLinux)。
 
-手順 3 のエージェントは、早い段階で AlmaLinux の実機で動かす(Docker、dnf の実際の出力を、テストの fixture にするため)。
+エージェントは早い段階で実機で動かし、実際の出力をテストの fixture にする。ホストと dnf は AlmaLinux、Docker Compose は VPS で取る。fixture にする前に、ホスト名、IP、イメージ名など環境固有の値を置き換える(パブリックリポジトリのため)。

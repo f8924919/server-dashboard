@@ -72,10 +72,11 @@ docs/
 ## エージェントの実行
 
 - 実行の形: systemd の service と timer(5 分ごと)。結果の送信が失敗しても、次の回にまた送る(失敗した回の分は溜めない)。
-- 実行ユーザー: 専用のローカルのシステムユーザー(例 `server-agent`)。LDAP のユーザーは使わない。Docker の情報を読むため `docker` グループに入れる。**`docker` グループは実質 root と同じ権限**なので、エージェント自体は読み取りだけを行い、Docker API には一覧と inspect の呼び出しだけを使う。
+- 実行ユーザー: 専用のローカルのシステムユーザー(例 `server-agent`)。LDAP のユーザーは使わない。Docker のあるサーバーでは、Docker の情報を読むため `docker` グループに入れる。**`docker` グループは実質 root と同じ権限**なので、エージェント自体は読み取りだけを行い、Docker API には一覧と inspect の呼び出しだけを使う。
 - 置き場所: バイナリは `/usr/local/bin`、設定(送信先と Service Token)は `/etc/server-agent/` に置き、権限は 0600 で、専用ユーザーだけが読める。NFS のホームには置かない。
 - パッケージの情報: エージェントはパッケージのメタデータを更新しない(root が要るため)。OS 側の定期更新(Ubuntu の `apt-daily.timer`、dnf の系統の `dnf-makecache.timer`)が作ったキャッシュを読む。`checked_at` にキャッシュの時刻を入れ、古さを画面で分かるようにする。**(dnf をキャッシュだけで、root なしで読めるかは、AlmaLinux で確かめる)**
-- 最初の導入先: AlmaLinux のサーバー。手順を `agent/README.md` にまとめ、残りの 2 台に広げる。
+- コンテナの収集: Docker Engine API(socket)を一覧と inspect だけに使う。socket の場所は設定で変えられるようにする(将来の Podman の互換 API のため)。
+- 最初の導入先: ホストとパッケージは AlmaLinux、コンテナは VPS(Oracle Linux)で試す。手順を `agent/README.md` にまとめ、Ubuntu にも広げる。
 
 ## 将来の拡張に備えた点
 
