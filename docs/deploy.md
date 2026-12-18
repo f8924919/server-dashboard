@@ -12,7 +12,9 @@
 3. **ログインの方法**: Zero Trust の Authentication で、使うログインの方法(One-time PIN か、使っている IdP)を有効にしておく。
 4. **Service Token**: Access の Service Auth の Service Tokens で、確認用の Token を 1 つ作る(例の名前 `server-dashboard-test`)。Client Secret は作ったときにしか表示されないので、パスワード管理などに控える。サーバー用の Token は、手順 8(実サーバーへの導入)でサーバーごとに作る。
 5. **Access のアプリ**: Access の Applications で、self-hosted のアプリを 1 つ作る(`docs/arch.md` の「認証」)。
-   - ドメイン: このアプリに使うホスト名(自分のドメインのサブドメイン)。パスは指定しない(ホスト名全体を守る)。
+   - ドメイン: このアプリ専用のサブドメインを 1 つ(例 `dash.<自分のドメイン>`)。パスは空にし、そのサブドメインの下のすべてのパスを守る。ドメイン全体やワイルドカード(`*.<自分のドメイン>`)ではないので、ほかのサブドメインで定義済みの Access のアプリには影響しない。
+   - サブドメインは、まだ使っていない名前にする。DNS のレコードがあると、手順 3 で Custom Domain を付けられない(付けるときに Cloudflare がレコードを作る)。
+   - 既にワイルドカードのアプリ(`*.<自分のドメイン>` など)があり、このサブドメインも当てはまるときは、どちらのアプリが効くかを確かめてから進める(この手順では確かめていない)。
    - ポリシー 1: Action を Allow、Include を Emails で、自分のメールアドレス。
    - ポリシー 2: Action を Service Auth、Include を Service Token で、手順 4 の Token(以後、サーバーの Token をここに足す)。
    - 作ったアプリの Application Audience (AUD) Tag を控える(→ `ACCESS_AUD`)。
