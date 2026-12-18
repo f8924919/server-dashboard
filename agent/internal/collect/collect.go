@@ -268,7 +268,9 @@ func (o osRelease) family() family {
 // --- reboot ---
 
 const (
-	needsRestartingTimeout = 10 * time.Second
+	// 普段は 1 秒ほどだが、起動の直後など rpm のデータベース(数百 MB)がメモリに無いときは、
+	// 初回の読み込みで 10 秒を超えた(VPS で観測)。再起動の後こそ判定が要るので、余裕を持たせる。
+	needsRestartingTimeout = 30 * time.Second
 	msgRebootRequired      = "Reboot is required"
 	msgRebootNotNecessary  = "Reboot should not be necessary"
 )
