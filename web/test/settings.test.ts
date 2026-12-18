@@ -288,20 +288,35 @@ describe("登録", () => {
 		],
 		[
 			"Client ID に空白",
-			{ display_name: "a", access_client_id: "a b" },
+			{ display_name: "a", access_client_id: "a b.access" },
 			"access_client_id",
 		],
 		[
 			"Client ID に /",
-			{ display_name: "a", access_client_id: "a/b" },
+			{ display_name: "a", access_client_id: "a/b.access" },
 			"access_client_id",
 		],
 		[
 			"Client ID が長すぎる",
-			{ display_name: "a", access_client_id: "a".repeat(129) },
+			{ display_name: "a", access_client_id: `${"a".repeat(122)}.access` },
 			"access_client_id",
 		],
 		["Client ID が無い", { display_name: "a" }, "access_client_id"],
+		[
+			"Client ID の末尾に .access が無い",
+			{ display_name: "a", access_client_id: "abc123" },
+			"access_client_id",
+		],
+		[
+			"Client ID が .access だけ",
+			{ display_name: "a", access_client_id: ".access" },
+			"access_client_id",
+		],
+		[
+			"Client ID の末尾が .ACCESS",
+			{ display_name: "a", access_client_id: "abc123.ACCESS" },
+			"access_client_id",
+		],
 		[
 			"余分なキー",
 			{ display_name: "a", access_client_id: "a.access", enabled: false },
@@ -476,6 +491,9 @@ describe("変更", () => {
 		expect((await patch("s1", {})).status).toBe(400);
 		expect((await patch("s1", { enabled: "no" })).status).toBe(400);
 		expect((await patch("s1", { id: "s2" })).status).toBe(400);
+		expect((await patch("s1", { access_client_id: "abc123" })).status).toBe(
+			400,
+		);
 		expect(await auditCount()).toBe(0);
 	});
 });

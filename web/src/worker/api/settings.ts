@@ -32,6 +32,11 @@ const accessClientId = z
 	.regex(
 		/^[A-Za-z0-9._-]{1,128}$/,
 		"Client ID は英数字と . _ - の 1〜128 文字です",
+	)
+	// Access の Client ID は `<英数字>.access` の形。末尾の付け忘れは、取り込みが黙って 403 になる。
+	.refine(
+		(s) => s.length > ".access".length && s.endsWith(".access"),
+		"Client ID は末尾の .access まで含めて入力してください",
 	);
 
 export const createInput = z.strictObject({
