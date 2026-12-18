@@ -9,6 +9,8 @@ import { DIGEST_RE, REGISTRIES, type Registry } from "./ref";
 export const REQUEST_TIMEOUT_MS = 10_000;
 /** 応答の本文の上限。manifest と index には足りる。 */
 export const MAX_BODY_BYTES = 256 * 1024;
+/** ログに出す 429 の本文の長さの上限(文字)。 */
+export const LOG_BODY_CHARS = 200;
 
 const ACCEPT = [
 	"application/vnd.oci.image.index.v1+json",
@@ -112,6 +114,31 @@ function statusError(status: number, what: string): RegistryError {
 }
 
 /**
+ * 429 の中身を Worker のログに出す。Docker Hub では、pull の回数制限は文書へのリンクを含む長い本文、
+ * 乱用対策の制限は短い本文を返すので、どちらに当たったかを見分けられる。秘密は含めない。
+ */
+async function log429(
+	res: Response,
+	registry: Registry,
+	step: string,
+): Promise<void> {
+	let body = "";
+	try {
+		body = (await readLimited(res)).slice(0, LOG_BODY_CHARS);
+	} catch {
+		// 読めない本文は省く
+	}
+	console.warn("レジストリが回数制限(429)を返した", {
+		registry,
+		step,
+		body: body.replace(/\p{Cc}+/gu, " "),
+		ratelimit_limit: res.headers.get("ratelimit-limit"),
+		ratelimit_remaining: res.headers.get("ratelimit-remaining"),
+		retry_after: res.headers.get("retry-after"),
+	});
+}
+
+/**
  * 1 回の Cron の間だけ使う。challenge(レジストリごと)と token(リポジトリごと)を使い回す。
  */
 export class RegistryClient {
@@ -178,7 +205,8 @@ export class RegistryClient {
 			this.request(`${u.origin}${u.pathname}?${q}`, "GET", {}),
 		);
 		if (res.status !== 200) {
-			await res.body?.cancel();
+			if (res.status === 429) await log429(res, registry, "token");
+			else await res.body?.cancel();
 			throw statusError(res.status, "token の取得");
 		}
 		let tok: string | null = null;
@@ -236,7 +264,9 @@ export class RegistryClient {
 				throw new RegistryError("http", `manifest: 転送(HTTP ${res.status})`);
 			}
 			if (res.status !== 200) {
-				await res.body?.cancel();
+				if (res.status === 429)
+					await log429(res, registry, `manifest ${method}`);
+				else await res.body?.cancel();
 				throw statusError(res.status, "manifest");
 			}
 			const mediaType = (res.headers.get("Content-Type") ?? "")

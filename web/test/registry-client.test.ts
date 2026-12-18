@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	allowedRealm,
 	BudgetExhausted,
+	LOG_BODY_CHARS,
 	MAX_BODY_BYTES,
 	parseChallenge,
 	RegistryClient,
@@ -189,5 +190,84 @@ describe("parseChallenge と allowedRealm", () => {
 		).not.toBeNull();
 		expect(allowedRealm("lscr.io", "https://ghcr.io/token")).not.toBeNull();
 		expect(allowedRealm("ghcr.io", "https://auth.docker.io/token")).toBeNull();
+	});
+});
+
+describe("429 のログ", () => {
+	afterEach(() => vi.restoreAllMocks());
+
+	const limited = (body: string) =>
+		new Response(body, {
+			status: 429,
+			headers: {
+				"ratelimit-limit": "100;w=21600",
+				"ratelimit-remaining": "0;w=21600",
+			},
+		});
+
+	it("manifest の GET の 429 は、段階、本文の先頭、回数のヘッダーを出す", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const r = new FakeRegistry();
+		r.tag("registry-1.docker.io", "library/nginx", "latest", dg("a"));
+		r.index(dg("a"), [["arm64", dg("b")]]);
+		const inner = r.fetch;
+		r.fetch = async (req) => {
+			if (req.method === "GET" && req.url.includes("/manifests/")) {
+				return limited(
+					`You have reached your pull rate limit.\n${"x".repeat(500)}`,
+				);
+			}
+			return inner(req);
+		};
+		const c = new RegistryClient(r.fetch, 10);
+		await c.manifest("docker.io", "library/nginx", "latest", "HEAD");
+		expect(
+			await kind(c.manifest("docker.io", "library/nginx", dg("a"), "GET")),
+		).toBe("rate_limited");
+		expect(warn).toHaveBeenCalledTimes(1);
+		const [, detail] = warn.mock.calls[0] as [string, Record<string, unknown>];
+		expect(detail).toMatchObject({
+			registry: "docker.io",
+			step: "manifest GET",
+			ratelimit_limit: "100;w=21600",
+			ratelimit_remaining: "0;w=21600",
+			retry_after: null,
+		});
+		const body = detail.body as string;
+		expect(body.startsWith("You have reached your pull rate limit. x")).toBe(
+			true,
+		);
+		expect(body).toHaveLength(LOG_BODY_CHARS);
+		// token の値を出さない
+		expect(JSON.stringify(warn.mock.calls)).not.toMatch(/Bearer|tok:/);
+	});
+
+	it("token の 429 は step が token。429 でなければ出さない", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const r = new FakeRegistry();
+		const inner = r.fetch;
+		r.fetch = async (req) =>
+			req.url.includes("/token") ? limited("Too Many Requests") : inner(req);
+		const c = new RegistryClient(r.fetch, 10);
+		expect(
+			await kind(c.manifest("docker.io", "library/nginx", "latest", "HEAD")),
+		).toBe("rate_limited");
+		expect(warn).toHaveBeenCalledTimes(1);
+		expect(warn.mock.calls[0]?.[1]).toMatchObject({
+			step: "token",
+			body: "Too Many Requests",
+		});
+
+		const r2 = new FakeRegistry();
+		r2.failures.push({ match: "/manifests/", status: 500, method: "HEAD" });
+		await kind(
+			new RegistryClient(r2.fetch, 10).manifest(
+				"ghcr.io",
+				"a/b",
+				"latest",
+				"HEAD",
+			),
+		);
+		expect(warn).toHaveBeenCalledTimes(1);
 	});
 });
