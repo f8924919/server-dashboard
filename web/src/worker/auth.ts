@@ -164,7 +164,14 @@ export const requireServer = createMiddleware<AuthEnv>(async (c, next) => {
 			),
 		)
 		.limit(1);
-	if (!server) return c.json({ error: "forbidden" }, 403);
+	if (!server) {
+		// 登録の誤り(Client ID の写し間違い、無効化の忘れ)に気付けるよう、Client ID だけを残す。
+		// Client ID は秘密ではない(秘密は Client Secret で、Access が検証し、Worker には届かない)。
+		console.warn("未登録か無効のサーバーからの取り込みを拒否した", {
+			client_id: principal.clientId,
+		});
+		return c.json({ error: "forbidden" }, 403);
+	}
 
 	c.set("server", server);
 	await next();

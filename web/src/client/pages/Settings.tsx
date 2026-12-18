@@ -281,8 +281,8 @@ function TokenSteps() {
 					は作ったときにしか表示されないので、すぐ控える。
 				</li>
 				<li>
-					このアプリの Access のアプリケーションに、<code>/api/ingest</code> を
-					Service Auth で通すポリシーを置き、その Token を含める。
+					このアプリの Access のアプリケーションの Service Auth
+					のポリシーに、その Token を含める(docs/deploy.md)。
 				</li>
 				<li>
 					上のフォームで、表示名と Client ID を登録する。Client Secret

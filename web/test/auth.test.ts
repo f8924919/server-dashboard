@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { base64url, SignJWT } from "jose";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import hostOnly from "../../fixtures/ingest/v1/host-only.json";
 import { jwksUrl, principalOf } from "../src/worker/auth";
 import {
@@ -211,20 +211,35 @@ describe("サーバー(Service Token)", () => {
 		]);
 	});
 
-	it("未登録の Client ID は 403", async () => {
+	it("未登録の Client ID は 403 で、その Client ID だけをログに残す", async () => {
 		await insertServer("srv-c", "client-c.access");
-		const res = await ingest(
-			await sign(keys, serviceClaims("client-unknown.access")),
-		);
-		expect(res.status).toBe(403);
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			const res = await ingest(
+				await sign(keys, serviceClaims("client-unknown.access")),
+			);
+			expect(res.status).toBe(403);
+			expect(warn).toHaveBeenCalledTimes(1);
+			expect(warn.mock.calls[0]?.[1]).toEqual({
+				client_id: "client-unknown.access",
+			});
+		} finally {
+			warn.mockRestore();
+		}
 	});
 
-	it("無効化したサーバーは 403", async () => {
+	it("無効化したサーバーは 403 で、その Client ID をログに残す", async () => {
 		await insertServer("srv-d", "client-d.access", false);
-		const res = await ingest(
-			await sign(keys, serviceClaims("client-d.access")),
-		);
-		expect(res.status).toBe(403);
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			const res = await ingest(
+				await sign(keys, serviceClaims("client-d.access")),
+			);
+			expect(res.status).toBe(403);
+			expect(warn.mock.calls[0]?.[1]).toEqual({ client_id: "client-d.access" });
+		} finally {
+			warn.mockRestore();
+		}
 	});
 
 	it("利用者向けの API は 403", async () => {
