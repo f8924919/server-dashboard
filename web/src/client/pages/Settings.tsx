@@ -163,6 +163,7 @@ function ServerRow({ server: s }: { server: SettingsServer }) {
 							value={clientId}
 							onChange={(e) => setClientId(e.target.value)}
 							maxLength={128}
+							placeholder="xxxxxxxx.access"
 							required
 						/>
 					</td>
@@ -249,6 +250,7 @@ function RegisterForm() {
 						value={clientId}
 						onChange={(e) => setClientId(e.target.value)}
 						maxLength={128}
+						placeholder="xxxxxxxx.access"
 						required
 					/>
 				</label>
