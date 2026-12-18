@@ -323,6 +323,11 @@ export class RegistryClient {
 	knowsChallenge(registry: Registry): boolean {
 		return this.challenges.has(registry);
 	}
+
+	/** ログインがまだ拒まれていなければ、拒まれたときに匿名の token の要求が 1 回増え得る。 */
+	mayRetryLogin(registry: Registry): boolean {
+		return !!this.credentials[registry] && !this.rejected.has(registry);
+	}
 }
 
 type IndexEntry = {

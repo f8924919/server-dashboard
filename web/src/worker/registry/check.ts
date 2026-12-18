@@ -139,7 +139,9 @@ function dueOrder(a: ImageCheck | undefined, b: ImageCheck | undefined) {
 
 /** 1 つの参照の確認に要る、外への要求の最大の数。 */
 function maxRequests(client: RegistryClient, g: Group): number {
-	const auth = client.knowsChallenge(g.registry) ? 1 : 2; // 匿名の HEAD と token
+	const auth =
+		(client.knowsChallenge(g.registry) ? 1 : 2) + // 匿名の HEAD と token
+		(client.mayRetryLogin(g.registry) ? 1 : 0); // ログインを拒まれた後の匿名の token
 	// HEAD、index、手元の digest、config
 	return auth + 1 + 1 + MAX_LOCAL_PER_REF + 1;
 }

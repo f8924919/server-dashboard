@@ -1,6 +1,6 @@
 // Cron のレジストリの照合と、API の判定(docs/spec/ingest-api.md の「コンテナの更新の判定」)。
 import { env } from "cloudflare:workers";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import hostOnly from "../../fixtures/ingest/v1/host-only.json";
 import type {
 	ContainerItem,
@@ -176,6 +176,37 @@ describe("最新と更新あり(両側)", () => {
 		expect(seen).toContain(`auth.docker.io Basic ${btoa("u:p")}`);
 		expect(seen.filter((l) => l.includes("Basic"))).toHaveLength(1);
 		expect((await updates("rc-arm")).items[0]?.update.status).toBe("latest");
+	});
+
+	it("ログインを拒まれても、匿名で取り直して最新にする(unauthorized にしない)", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		await ingest("rc-arm", "arm64", [{}]);
+		const r = registry({ head: L, arm: P_OLD });
+		const inner = r.fetch;
+		const fetcher: typeof r.fetch = async (req) =>
+			req.headers.get("Authorization")?.startsWith("Basic ")
+				? new Response(null, { status: 403 })
+				: inner(req);
+		const res = await runImageChecks(env.DB, fetcher, T0, undefined, {
+			"docker.io": { username: "u", password: "p" },
+		});
+		expect(res.checked).toBe(1);
+		expect((await updates("rc-arm")).items[0]?.update.status).toBe("latest");
+		expect(warn).toHaveBeenCalledTimes(1);
+		warn.mockRestore();
+	});
+
+	it("ログインの情報があれば、拒まれたときの token の 1 回も最大の回数に数える", async () => {
+		await ingest("rc-arm", "arm64", [{}]);
+		const r = registry({ head: L, arm: P_OLD });
+		// 匿名の HEAD、token、HEAD、index、手元の digest、config。ログインがあれば、さらに 1。
+		const anonymousMax = 2 + 1 + 1 + MAX_LOCAL_PER_REF + 1;
+		const res = await runImageChecks(env.DB, r.fetch, T0, anonymousMax, {
+			"docker.io": { username: "u", password: "p" },
+		});
+		expect(res).toEqual({ checked: 0, due: 1, used: 0 });
+		const anon = await runImageChecks(env.DB, r.fetch, T0, anonymousMax);
+		expect(anon.checked).toBe(1);
 	});
 
 	it("ほかの arch だけが変わった(index だけが変わった)なら最新", async () => {
