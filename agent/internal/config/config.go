@@ -27,6 +27,9 @@ type Config struct {
 }
 
 // Load は、設定を読む。send が true なら、送信に要る項目と、ファイルの権限も確かめる。
+// IngestPath は、取り込み API のパス(docs/spec/ingest-api.md)。
+const IngestPath = "/api/ingest"
+
 func Load(path string, send bool) (Config, error) {
 	var c Config
 	info, err := os.Stat(path)
@@ -66,8 +69,12 @@ func (c Config) validate(send bool) error {
 	}
 	if send {
 		u, err := url.Parse(c.Endpoint)
-		if err != nil || u.Scheme != "https" || u.Host == "" {
+		switch {
+		case err != nil || u.Scheme != "https" || u.Host == "":
 			errs = append(errs, errors.New("endpoint は https の URL"))
+		case u.Path != IngestPath || u.RawQuery != "" || u.Fragment != "" || u.User != nil:
+			// 書き間違えた URL に Service Token を送らないよう、送る前に止める。
+			errs = append(errs, fmt.Errorf("endpoint のパスは %s(https://<ホスト名>%s の形)", IngestPath, IngestPath))
 		}
 		if c.ClientID == "" || c.ClientSecret == "" {
 			errs = append(errs, errors.New("client_id と client_secret が要る"))

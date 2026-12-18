@@ -38,13 +38,15 @@
    install -m 0600 -o server-agent -g server-agent deploy/config.example.json /etc/server-agent/config.json
    ```
 
-   `/etc/server-agent/config.json` を編集し、送信先と、このサーバーの Service Token を入れます。権限が 0600 でないと、エージェントは送りません。
+   `/etc/server-agent/config.json` を編集し、送信先と、このサーバーの Service Token を入れます。送信先は `https://<ダッシュボードのホスト名>/api/ingest` の形で、パスが違うとエージェントは送りません(書き間違えた URL に Token を送らないため)。権限が 0600 でないと、エージェントは送りません。
 
-4. 送らずに、集めた内容を確かめます。
+4. 送らずに、集めた内容を確かめます。`server-agent` ユーザーと、そのグループ(`docker` を含む)の権限で動かします。
 
    ```bash
-   sudo -u server-agent /usr/local/bin/server-agent -dry-run -config /etc/server-agent/config.json
+   setpriv --reuid=server-agent --regid=server-agent --init-groups --no-new-privs -- /usr/local/bin/server-agent -dry-run -config /etc/server-agent/config.json
    ```
+
+   `sudo -u` や `su` は使いません。PAM のセッションを開くので、`pam_mkhomedir` や `pam_oddjob_mkhomedir` が設定されたサーバー(LDAP を使うものに多い)では、`server-agent` のホームが作られます(ホームが NFS の上なら、そこに)。`setpriv` は PAM を通りません。systemd から動かすときも PAM を通りません。
 
 5. systemd に登録します。
 
@@ -74,6 +76,7 @@ echo '{"container_runtime":"none","package_manager":"none"}' > /tmp/agent.json
 ## 更新するとき
 
 - 新しいバイナリを置いてから、設定に新しい項目(`docker_socket` など)を書きます。古いバイナリは知らない項目のある設定を読まず、送りません。
+- endpoint のパスを確かめる版から、`endpoint` が `https://<ホスト名>/api/ingest` の形でないと送りません。更新したら、`journalctl -u server-agent.service` で送れていることを見ます。
 - `deploy/server-agent.service` も置き直し、`systemctl daemon-reload` します。コンテナの収集を足した版から、`TimeoutStartSec` が 3 分です(2 分のままだと、遅いときに途中で止められます)。
 
 ## 注意
