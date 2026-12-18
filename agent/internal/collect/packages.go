@@ -280,11 +280,12 @@ func nevraKey(nevra string) (string, bool) {
 	return nvr[:v] + "." + arch, true
 }
 
-// dnfCheckedAt は、システムのキャッシュの repomd.xml のうち、最新の時刻。
-// dnf-makecache.timer はメタデータの期限(既定 24 時間)が切れたリポジトリだけを取り直すので、
-// 動いていればどれかが 24 時間ほどの間隔で新しくなる。
+// dnfCheckedAt は、システムのキャッシュの primary メタデータのうち、最新の時刻。
+// AlmaLinux の実機では、dnf-makecache.timer が確かめて中身に変化が無かったとき、進むのは primary の
+// ファイルの時刻だけで、repomd.xml は中身が変わったときしか書き換わらなかった。そのため repomd.xml の
+// 時刻では、タイマーが動いていても古く見える。
 func dnfCheckedAt(sys System) *string {
-	files, _ := filepath.Glob(filepath.Join(sys.Root, "var/cache/dnf/*/repodata/repomd.xml"))
+	files, _ := filepath.Glob(filepath.Join(sys.Root, "var/cache/dnf/*/repodata/*-primary.xml*"))
 	var newest time.Time
 	for _, f := range files {
 		if info, err := os.Stat(f); err == nil && info.ModTime().After(newest) {
