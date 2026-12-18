@@ -151,6 +151,31 @@ func TestAptCheckedAt(t *testing.T) {
 	}
 }
 
+// 確かめて変化が無ければ、進むのは primary の時刻だけで、repomd.xml は古いまま(AlmaLinux の実機で見た形)。
+func TestDnfCheckedAtUsesPrimaryNotRepomd(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "var/cache/dnf/baseos-abc/repodata")
+	touch(t, filepath.Join(repo, "repomd.xml"), time.Date(2026, 12, 18, 2, 29, 0, 0, time.UTC))
+	touch(t, filepath.Join(repo, "0123abcd-primary.xml.gz"), time.Date(2026, 12, 18, 13, 22, 0, 0, time.UTC))
+	touch(t, filepath.Join(repo, "89abcdef-filelists.xml.gz"), time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC))
+	extras := filepath.Join(root, "var/cache/dnf/extras-def/repodata")
+	touch(t, filepath.Join(extras, "repomd.xml"), time.Date(2026, 11, 26, 3, 37, 0, 0, time.UTC))
+	touch(t, filepath.Join(extras, "4567cdef-primary.xml.zck"), time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC))
+	got := dnfCheckedAt(System{Root: root})
+	if got == nil {
+		t.Fatal("primary があれば時刻を返す")
+	}
+	if *got != "2026-12-18T13:22:00Z" {
+		t.Errorf("primary のうち最新の時刻にする: %s", *got)
+	}
+
+	only := t.TempDir()
+	touch(t, filepath.Join(only, "var/cache/dnf/baseos-abc/repodata/repomd.xml"), time.Date(2026, 12, 18, 2, 29, 0, 0, time.UTC))
+	if got := dnfCheckedAt(System{Root: only}); got != nil {
+		t.Errorf("primary が無ければ nil: %v", *got)
+	}
+}
+
 // fakeDnf は、dnf と rpm の出力を testdata から返す。
 func fakeDnf(t *testing.T, checkCode int, updateinfo Output) (System, *[]string) {
 	t.Helper()
@@ -163,8 +188,8 @@ func fakeDnf(t *testing.T, checkCode int, updateinfo Output) (System, *[]string)
 	}
 	var calls []string
 	root := t.TempDir()
-	touch(t, filepath.Join(root, "var/cache/dnf/baseos-abc/repodata/repomd.xml"), time.Date(2026, 12, 17, 12, 39, 0, 0, time.UTC))
-	touch(t, filepath.Join(root, "var/cache/dnf/rocm-def/repodata/repomd.xml"), time.Date(2025, 9, 20, 0, 0, 0, 0, time.UTC))
+	touch(t, filepath.Join(root, "var/cache/dnf/baseos-abc/repodata/0123abcd-primary.xml.gz"), time.Date(2026, 12, 17, 12, 39, 0, 0, time.UTC))
+	touch(t, filepath.Join(root, "var/cache/dnf/rocm-def/repodata/4567cdef-primary.xml.gz"), time.Date(2025, 9, 20, 0, 0, 0, 0, time.UTC))
 	return System{Root: root, Run: func(_ context.Context, name string, args ...string) (Output, error) {
 		cmd := name + " " + strings.Join(args, " ")
 		calls = append(calls, cmd)

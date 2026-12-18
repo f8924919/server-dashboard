@@ -76,7 +76,7 @@ Content-Type: application/json
   - `podman`: MVP では `supported: false`、`items: []`。画面は「未対応」と表示する。
   - `none`: `supported: false`、`items: []`。画面は「コンテナなし」と表示する。
 - `packages.manager` は `apt` か `dnf`。エージェントは自動で判定せず、設定の `package_manager`(`apt`、`dnf`、`none`)に従う。`none` なら `packages` を省略する。
-- エージェントはパッケージ情報を自分では更新しない(`apt update` や `dnf makecache` には root が要るため)。OS の定期更新(Ubuntu の `apt-daily.timer`、dnf 系の `dnf-makecache.timer`)が作ったキャッシュを読むだけ。`checked_at` は、そのキャッシュが最後に更新された時刻。分からなければ `null`。apt では、`apt update` の成功で触られる `/var/lib/apt/periodic/update-success-stamp` の時刻。無ければ `/var/lib/apt/lists/` の Release ファイルの最新の時刻(apt はこれをリポジトリの公開時刻に合わせるので、取得した時刻より古く出る)。dnf では、システムのキャッシュの `repomd.xml` のうち最新の時刻(`dnf-makecache.timer` は期限が切れたリポジトリだけを取り直すので、動いていればどれかが期限の間隔、既定 24 時間で新しくなる)。
+- エージェントはパッケージ情報を自分では更新しない(`apt update` や `dnf makecache` には root が要るため)。OS の定期更新(Ubuntu の `apt-daily.timer`、dnf 系の `dnf-makecache.timer`)が作ったキャッシュを読むだけ。`checked_at` は、そのキャッシュが最後に更新された時刻。分からなければ `null`。apt では、`apt update` の成功で触られる `/var/lib/apt/periodic/update-success-stamp` の時刻。無ければ `/var/lib/apt/lists/` の Release ファイルの最新の時刻(apt はこれをリポジトリの公開時刻に合わせるので、取得した時刻より古く出る)。dnf では、システムのキャッシュの primary メタデータ(`repodata/*-primary.xml*`)のうち最新の時刻。`dnf-makecache.timer` が確かめて中身に変化が無いとき、進むのは primary の時刻だけで、`repomd.xml` は中身が変わったときしか書き換わらない(AlmaLinux の実機で確かめた)。最新の 1 つだけを見るので、一部のリポジトリだけ取得に失敗し続けても、この時刻には表れない。
 - パッケージの収集全体に 60 秒の締め切りを設ける。超えたら `packages: null` にして、`host` と `resources` は送る(systemd の `TimeoutStartSec` の中で終わるように)。
 - `upgradable` の各項目は `{ "name", "current", "candidate", "security" }`。
   - dnf では、`name` に arch を付ける(`glibc.x86_64`)。同じ名前で arch の違うパッケージがあるため。`current` は、入っている版が複数あれば(kernel など)` / ` でつなぐ。入っていない(新しい依存)なら空文字列。
