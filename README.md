@@ -17,6 +17,7 @@
 | [docs/spec/ingest-api.md](docs/spec/ingest-api.md) | エージェントと Worker の間の API |
 | [docs/arch.md](docs/arch.md) | 構成と技術の選択 |
 | [docs/workflow.md](docs/workflow.md) | 開発、デプロイ、リリースの流れ |
+| [docs/deploy.md](docs/deploy.md) | 本番の初回の準備(Cloudflare、GitHub)と確かめ方 |
 | [docs/quality.md](docs/quality.md) | 品質の方針(Claude Code が常に読みます) |
 
 ## 開発

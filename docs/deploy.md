@@ -1,0 +1,97 @@
+# 本番の準備とデプロイ
+
+初回に所有者が Cloudflare と GitHub で行う準備と、確かめ方。2 回目からは、`main` へのマージで `.github/workflows/deploy.yml` が自動で行う(`docs/workflow.md` の「デプロイ」)。
+
+- ダッシュボードの画面の名前や場所は変わることがある。見つからなければ、項目の名前で探す。
+- 値(ホスト名、ID、メールアドレス、Token)は、このリポジトリや Issue、PR、チャットに書かない。GitHub の Environment の Secret と、Cloudflare のダッシュボードにだけ置く。
+
+## 1. Cloudflare
+
+1. **D1 のデータベース**: Storage & Databases の D1 で、名前 `server-dashboard` のデータベースを作る。Database ID を控える(→ `D1_DATABASE_ID`)。表はデプロイの workflow がマイグレーションで作るので、ここでは作らない。
+2. **Zero Trust のチームのドメイン**: Zero Trust の設定にある `<チーム名>.cloudflareaccess.com`。スキームや `/` を付けず、ホスト名だけを控える(→ `ACCESS_TEAM_DOMAIN`)。
+3. **ログインの方法**: Zero Trust の Authentication で、使うログインの方法(One-time PIN か、使っている IdP)を有効にしておく。
+4. **Service Token**: Access の Service Auth の Service Tokens で、確認用の Token を 1 つ作る(例の名前 `server-dashboard-test`)。Client Secret は作ったときにしか表示されないので、パスワード管理などに控える。サーバー用の Token は、手順 8(実サーバーへの導入)でサーバーごとに作る。
+5. **Access のアプリ**: Access の Applications で、self-hosted のアプリを 1 つ作る(`docs/arch.md` の「認証」)。
+   - ドメイン: このアプリに使うホスト名(自分のドメインのサブドメイン)。パスは指定しない(ホスト名全体を守る)。
+   - ポリシー 1: Action を Allow、Include を Emails で、自分のメールアドレス。
+   - ポリシー 2: Action を Service Auth、Include を Service Token で、手順 4 の Token(以後、サーバーの Token をここに足す)。
+   - 作ったアプリの Application Audience (AUD) Tag を控える(→ `ACCESS_AUD`)。
+   - Worker にホスト名を付ける(手順 3 の 4)より先に、このアプリを作る。
+6. **API Token**: My Profile(または Account)の API Tokens で、Custom token を作る。
+   - 権限: Account の Workers Scripts を Edit、Account の D1 を Edit。
+   - 対象: このアカウントだけ。Zone の権限は付けない(ホスト名はダッシュボードで付けるので、デプロイでは触らない)。
+   - 作った Token を控える(→ `CLOUDFLARE_API_TOKEN`)。この 2 つで足りるかは、初回のデプロイで確かめる。権限が足りないと失敗のログに出るので、出た権限だけを足す。
+7. **Account ID**: ダッシュボードのアカウントのホームにある Account ID を控える(→ `CLOUDFLARE_ACCOUNT_ID`)。
+
+## 2. GitHub
+
+1. リポジトリの Settings の Environments で、`production` を作る。既にあれば(デプロイの workflow が先に動くと、GitHub が制限なしで作る)、開いて下の設定にする。
+   - Deployment branches and tags を「Selected branches and tags」にし、`main` だけを足す。
+   - 必要なら Required reviewers に自分を入れる(デプロイのたびに承認が要る)。
+2. `production` の Environment secrets に、次の 6 つを入れる。Repository secrets には入れない。前後に空白や改行を入れない(`D1_DATABASE_ID` は空白があると、workflow が止める)。
+
+| 名前 | 値 |
+|---|---|
+| `CLOUDFLARE_API_TOKEN` | 1-6 の API Token |
+| `CLOUDFLARE_ACCOUNT_ID` | 1-7 の Account ID |
+| `D1_DATABASE_ID` | 1-1 の Database ID |
+| `ACCESS_TEAM_DOMAIN` | 1-2 のチームのドメイン(ホスト名だけ) |
+| `ACCESS_AUD` | 1-5 の AUD |
+| `OPERATOR_EMAILS` | 設定を変えられる人のメールアドレス(カンマ区切り)。Access で許可したものと同じ |
+
+3. まだなら、`docs/workflow.md` の「リポジトリの設定」(main のルールセット、secret scanning など)も行う。
+
+## 3. 初回のデプロイ
+
+1. 1 と 2 を済ませてから、デプロイの workflow を含む PR をマージする(先にマージすると、Secret が無いので「Set the D1 database id」で失敗する。Cloudflare には何もしないので、準備の後に Run workflow で動かし直せばよい)。`main` への push で、Actions の「Deploy」が動く。動かなければ、Actions の「Deploy」から Run workflow で `main` を選んで動かす。
+2. ログで確かめる。
+   - 「Apply D1 migrations」で、`0000` から最新までが適用されている。
+   - 「Deploy」で、Secret が 3 つ(`(hidden)`)あり、エラーなく終わる。
+   - 失敗したら、ログの最後のエラーを見る(権限なら 1-6、Secret が空なら 2-2)。直してから Run workflow で動かし直す。マイグレーションは適用済みのものを飛ばすので、動かし直してよい。
+3. **Access を通らない経路が無いこと**: Workers & Pages の `server-dashboard` の Settings の Domains & Routes で、workers.dev と Preview URLs が無効(Disabled)になっている。
+4. **ホスト名を付ける**: Workers & Pages の `server-dashboard` の Settings の Domains & Routes で、Custom domain として 1-5 のホスト名を足す。これで初めて外から届く(前の項目のとおり、`workers.dev` とプレビューの URL は無効)。
+
+## 4. 確かめること
+
+1. **ログイン**: ブラウザでホスト名を開くと、Access のログイン画面になる。ログインすると、ダッシュボード(サーバー 0)が出る。
+2. **ログインなし**: プライベートウィンドウで開くと、Access のログイン画面になり、アプリの中身は出ない。
+3. **役割**: 設定の画面に、登録のフォームが出る。「設定を変える権限がありません」と出たら、`OPERATOR_EMAILS` とログインしたメールアドレスが合っていない。
+4. **取り込み(Service Token)**: 下の「取り込みの確かめ方」。
+5. **Cron**: 1 時間ほど後に、Workers の Observability で、毎時 41 分の Cron が動き、エラーが無いことを見る。CPU の時間も見る(無料プランの上限に近ければ報告する)。
+
+### 取り込みの確かめ方
+
+自分の PC の、リポジトリの直下で行う。
+
+まず、設定の画面で、表示名 `test` と、1-4 の Token の Client ID を登録する。
+
+次に、Client ID と Client Secret を、画面に出さずに環境変数に入れる(1 行目に Client ID、2 行目に Client Secret を貼る。`read -s` は入力を表示しない)。
+
+```bash
+read -r CF_ID && read -rs CF_SECRET && export CF_ID CF_SECRET
+```
+
+確認用の payload を送る(`<ホスト名>` は自分のもの)。最後の行に状態コードが出る。`{"accepted":true,...}` と `200` が返り、ダッシュボードに `test` が出れば成功。HTML と `302` や `403` が返ったら、Access が拒否している(Token が Service Auth のポリシーに入っていないか、Client Secret の誤り)。
+
+```bash
+curl -sS -X POST "https://<ホスト名>/api/ingest" -H "CF-Access-Client-Id: $CF_ID" -H "CF-Access-Client-Secret: $CF_SECRET" -H "Content-Type: application/json" --data @fixtures/ingest/v1/host-only.json -w '\n%{http_code}\n'
+```
+
+設定の画面で `test` を無効にして、同じ curl が `{"error":"forbidden"}` と `403` になることを確かめる(Worker が拒否した形)。Workers の Observability のログに「未登録か無効のサーバーからの取り込みを拒否した」と、その Client ID が出る(Client ID が JWT の `common_name` に入っていることの確認になる)。
+
+終わったら、環境変数を消す。確認用の Token は、要らなければ Zero Trust で消し、Access のポリシーからも外す。
+
+```bash
+unset CF_ID CF_SECRET
+```
+
+## 戻すとき
+
+- コード: Workers & Pages の `server-dashboard` の Deployments から前の版に戻す(`wrangler rollback` と同じ)。
+- データ: D1 の Time Travel で戻す。デプロイの workflow の「D1 Time Travel bookmark before migrations」のログに、マイグレーションの前の目印がある。
+- 両方を戻すときは、先にコードを戻す(今の Worker は、新しい表や列があることを前提にしている)。
+- 前の版に戻した Worker の Secret が、どの時点の値になるかは確かめていない。戻した後に設定の画面とログインを確かめ、おかしければ Actions の「Deploy」を Run workflow で動かして、Environment の値を入れ直す(この場合はコードも最新に戻る)。
+
+## Secret を変えるとき
+
+GitHub の Environment `production` の Secret を直し、Actions の「Deploy」を Run workflow で動かす。Worker の Secret は、デプロイのたびに Environment の値で上書きされるので、Cloudflare のダッシュボードで直しても次のデプロイで戻る。

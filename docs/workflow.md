@@ -17,7 +17,7 @@ Claude Code と、`CLAUDE.md` と `docs/quality.md` の方針で進める(claude
 - secret scanning と push protection を有効にする。
 - Dependabot alerts を有効にする。
 - Actions の権限は、既定を読み取りだけにする。フォークからの PR に Secrets を渡さない(`pull_request_target` を使わない)。
-- 本番のデプロイ用に Environment `production` を作り、Cloudflare の API Token はそこに置く。
+- 本番のデプロイ用に Environment `production` を作り、Cloudflare の API Token などの Secret はそこに置く。デプロイできるブランチを `main` に絞る(`docs/deploy.md`)。
 
 ## CI(GitHub Actions、予定)
 
@@ -33,13 +33,16 @@ PR と `main` への push で動かす。
 
 ## デプロイ
 
-- `main` へのマージで、GitHub Actions が次を順に行う。
-  1. CI と同じ検査
-  2. `wrangler d1 migrations apply --remote`(未適用のものだけ)
-  3. `wrangler deploy`
+- `main` へのマージで、GitHub Actions(`.github/workflows/deploy.yml`、Environment `production`)が次を順に行う。初回の準備は `docs/deploy.md`。
+  1. CI と同じ検査(`pnpm check`)
+  2. D1 の id を Secret から設定に入れて、ビルドし直す(id はリポジトリに書かない)
+  3. D1 の Time Travel の、今の時点の目印をログに残す
+  4. `wrangler d1 migrations apply --remote`(未適用のものだけ)
+  5. `wrangler deploy --secrets-file`(Worker の Secret を毎回 Environment の Secret から渡す。初回は Worker が無く、この形でしか渡せない)
+- ホスト名(Custom Domain)は Cloudflare のダッシュボードで Worker に付け、`wrangler.jsonc` には書かない。設定に経路が無ければ、`wrangler deploy` はダッシュボードで付けた経路を変えない(wrangler 4.175.0 のコードで確かめた)。ホスト名をリポジトリとデプロイのログに出さないため。
 - マイグレーションは、追加の変更(表や列を足す)を基本にする。消す・型を変える変更は、2 回のリリースに分ける(先にコードを新しい形に対応させ、後で古いものを消す)。
 - 戻すとき: コードは `wrangler rollback`、データは D1 の Time Travel。マイグレーションを含むデプロイの前に、Time Travel で戻せる時刻を控える。
-- Cloudflare の API Token は、その Worker と D1 に必要な権限だけにする。
+- Cloudflare の API Token は、その Worker と D1 に必要な権限だけにする(`docs/deploy.md`)。
 
 ## エージェントのリリース
 

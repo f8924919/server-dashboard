@@ -72,9 +72,10 @@ docs/
 - 主体: JWT に `email` があれば利用者、無く `common_name` があればサーバー(Service Token の Client ID)。利用者向けの API はサーバーを `403`、`/api/ingest` は利用者を `403` にする。役割の判定は `roleOf` の 1 か所で、Secret `OPERATOR_EMAILS` にある email(大文字小文字と前後の空白を無視)なら `operator`、ほかは `viewer`。設定の API は `operator` だけを通す。
 - 設定の書き込み(`/api/settings/*` の POST、PATCH)は、偽の要求の対策として、`Origin` が自分の origin と一致し、`Content-Type` が `application/json` で、`Sec-Fetch-Site` があれば `same-origin` の要求だけを受け付ける。Access は Cookie で通すので、別のサイトのページからの要求にも JWT が付くため。`/api/ingest` には掛けない(エージェントは `Origin` を送らない)。
 - 変更は、読んだ値と一致する行だけを書き換える。間に別の変更が入っていれば `409` にし、記録も書かない。
-- 取り込み: サーバーごとに Service Token を作る。Access のポリシーで、`/api/ingest` を Service Auth で通す。Worker は、JWT の `common_name` で `servers` の有効な行を引き、記録先はその行だけで決める。**(Client ID が `common_name` に入る形は推測。手順 7 で実物の JWT で確かめる)**
+- Access の構成: ホスト名全体を 1 つの self-hosted のアプリで守り、ポリシーを 2 つ置く。所有者のメールを許可する Allow と、サーバーの Service Token を許可する Service Auth。AUD は 1 つ。Service Token でも画面の静的ファイルは取れるが、API は Worker が主体の種類で分ける(利用者向けの API はサーバーを `403`、`/api/ingest` は利用者を `403`)。
+- 取り込み: サーバーごとに Service Token を作る。Worker は、JWT の `common_name` で `servers` の有効な行を引き、記録先はその行だけで決める。Service Token で通った要求の JWT では、`common_name` が Client ID で、`email` は無く `sub` が空(Cloudflare の文書の application token の例)。実物の JWT では手順 7 の初回のデプロイで確かめる。未登録か無効の Client ID からの取り込みは、Client ID をログに残して `403`。
 - `workers.dev` の経路とプレビュー URL は無効にする。
-- `ACCESS_TEAM_DOMAIN`(スキームや `/` を含まないホスト名だけ。通常は `<team>.cloudflareaccess.com`)、`ACCESS_AUD`、`OPERATOR_EMAILS` は Secrets に置き、リポジトリに書かない。`ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` が無いか形が違えば、すべての要求に `500` を返す。`OPERATOR_EMAILS` が無いか空なら、全員を `viewer` として扱う(設定を変えられない側に倒す)。`OPERATOR_EMAILS` は `secrets.required` に入れているので、デプロイの前に入れておく。
+- `ACCESS_TEAM_DOMAIN`(スキームや `/` を含まないホスト名だけ。通常は `<team>.cloudflareaccess.com`)、`ACCESS_AUD`、`OPERATOR_EMAILS` は Secrets に置き、リポジトリに書かない。`ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` が無いか形が違えば、すべての要求に `500` を返す。`OPERATOR_EMAILS` が無いか空なら、全員を `viewer` として扱う(設定を変えられない側に倒す)。3 つとも `secrets.required` に入れ、デプロイの workflow が毎回 GitHub の Environment `production` の Secret から渡す(`docs/deploy.md`)。
 - 検証を飛ばす設定は作らない。テストは、アプリを作る関数(`createApp`)に、テスト内で作った鍵の JWKS を渡す。
 - ローカルの開発: `vite.config.ts` は、開発サーバー(`vite` の `serve`)のときだけ、Worker の入口を `src/worker/dev.ts` に替える。dev.ts は起動のたびに鍵を作り、`dev@example.com` の JWT を、ヘッダーが無い要求に付けてから、本番と同じ `createApp` の検証に通す。発行元と `aud` も dev.ts の中の値(`dev-team.invalid`、`dev-aud`)で上書きするので、本物の Access の設定は使わない。
 - 本番のビルドに dev.ts が混ざると、認証が無効になる。`pnpm check` の `check:no-dev-entry`(`scripts/assert-no-dev-entry.mjs`)が、ビルド結果に dev.ts だけにある文字列が無いことを確かめる。
