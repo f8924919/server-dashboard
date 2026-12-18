@@ -162,4 +162,31 @@ export type UpdatesResponse = {
 	items: UpdateRow[];
 };
 
+/** 設定の画面のサーバー(docs/spec/screens.md の ④)。無効のサーバーも含む。 */
+export type SettingsServer = {
+	id: string;
+	display_name: string;
+	access_client_id: string;
+	enabled: boolean;
+	created_at: string;
+	last_received_at: string | null;
+};
+
+export type SettingsServersResponse = { servers: SettingsServer[] };
+
+export type ServerCreateInput = {
+	display_name: string;
+	access_client_id: string;
+};
+
+export type ServerPatchInput = Partial<
+	ServerCreateInput & { enabled: boolean }
+>;
+
+/** 設定の API の失敗。invalid は項目ごとの理由、conflict は Client ID の重複、changed は同時の変更。 */
+export type SettingsError =
+	| { error: "invalid"; issues: { field: string; message: string }[] }
+	| { error: "conflict"; field: "access_client_id" }
+	| { error: "changed" | "not_found" | "forbidden" };
+
 export type MeResponse = { email: string; role: "viewer" | "operator" };

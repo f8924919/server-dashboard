@@ -66,6 +66,12 @@ export const userClaims = {
 	sub: "user-1",
 	type: "app",
 };
+/** vitest.config.ts の OPERATOR_EMAILS に無い利用者。 */
+export const viewerClaims = {
+	email: "viewer@example.com",
+	sub: "user-2",
+	type: "app",
+};
 export const serviceClaims = (clientId: string) => ({
 	common_name: clientId,
 	sub: "",

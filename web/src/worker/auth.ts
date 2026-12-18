@@ -56,9 +56,20 @@ export function principalOf(payload: JWTPayload): Principal | null {
 	return null;
 }
 
-/** 役割の判定はここだけで行う。MVP では利用者はすべて viewer。 */
-export function roleOf(_principal: Extract<Principal, { kind: "user" }>): Role {
-	return "viewer";
+/**
+ * 役割の判定はここだけで行う。Secret の OPERATOR_EMAILS(カンマ区切り)にある email なら operator。
+ * 大文字小文字と前後の空白は無視する。未設定や空なら全員 viewer(変更できない側に倒す)。
+ */
+export function roleOf(
+	principal: Extract<Principal, { kind: "user" }>,
+	operatorEmails: string | undefined,
+): Role {
+	const email = principal.email.trim().toLowerCase();
+	const operators = (operatorEmails ?? "")
+		.split(",")
+		.map((e) => e.trim().toLowerCase())
+		.filter((e) => e !== "");
+	return operators.includes(email) ? "operator" : "viewer";
 }
 
 /** すべての要求で Access の JWT を検証する。設定が無ければ通さない。 */
@@ -99,6 +110,40 @@ export function accessAuth(getKey: KeyResolver) {
 /** ブラウザの利用者だけを通す。 */
 export const requireUser = createMiddleware<AuthEnv>(async (c, next) => {
 	if (c.get("principal").kind !== "user")
+		return c.json({ error: "forbidden" }, 403);
+	await next();
+});
+
+/** operator の利用者だけを通す。requireUser の後に置く。 */
+export const requireOperator = createMiddleware<AuthEnv>(async (c, next) => {
+	const principal = c.get("principal");
+	if (
+		principal.kind !== "user" ||
+		roleOf(principal, c.env.OPERATOR_EMAILS) !== "operator"
+	)
+		return c.json({ error: "forbidden" }, 403);
+	await next();
+});
+
+/**
+ * 設定の書き込みの、偽の要求の対策(docs/arch.md の「認証」)。Access は Cookie で通すので、
+ * 別のサイトのページからの要求にも JWT が付く。自分の origin からの JSON の要求だけを通す。
+ * GET などの読み取りは通す。/api/ingest には掛けない(エージェントは Origin を送らない)。
+ */
+export const sameOriginWrite = createMiddleware<AuthEnv>(async (c, next) => {
+	const method = c.req.method;
+	if (method === "GET" || method === "HEAD") return next();
+	const origin = c.req.header("Origin");
+	const site = c.req.header("Sec-Fetch-Site");
+	const mediaType = (c.req.header("Content-Type") ?? "")
+		.split(";")[0]
+		?.trim()
+		.toLowerCase();
+	if (
+		origin !== new URL(c.req.url).origin ||
+		(site !== undefined && site !== "same-origin") ||
+		mediaType !== "application/json"
+	)
 		return c.json({ error: "forbidden" }, 403);
 	await next();
 });

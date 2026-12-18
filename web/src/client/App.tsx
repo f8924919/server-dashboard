@@ -4,6 +4,7 @@ import type { MeResponse } from "../shared/api";
 import { getJson } from "./api";
 import { Dashboard } from "./pages/Dashboard";
 import { ServerDetail } from "./pages/ServerDetail";
+import { Settings } from "./pages/Settings";
 import { Updates } from "./pages/Updates";
 
 export function App() {
@@ -15,10 +16,7 @@ export function App() {
 					<Route path="/" element={<Dashboard />} />
 					<Route path="/servers/:id" element={<ServerDetail />} />
 					<Route path="/updates" element={<Updates />} />
-					<Route
-						path="/settings"
-						element={<Placeholder title="設定" what="サーバーの登録と無効化" />}
-					/>
+					<Route path="/settings" element={<Settings />} />
 					<Route path="*" element={<p>このページはありません。</p>} />
 				</Routes>
 			</main>
@@ -54,14 +52,5 @@ function Header() {
 			</button>
 			<span className="me muted">{me.data?.email ?? ""}</span>
 		</header>
-	);
-}
-
-function Placeholder({ title, what }: { title: string; what: string }) {
-	return (
-		<>
-			<h1>{title}</h1>
-			<p className="muted">{what}は、まだ作っていません。</p>
-		</>
 	);
 }

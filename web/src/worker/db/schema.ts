@@ -160,3 +160,28 @@ export const manifestPlatforms = sqliteTable(
 );
 
 export type ManifestPlatform = typeof manifestPlatforms.$inferSelect;
+
+export const AUDIT_ACTIONS = [
+	"server.create",
+	"server.update",
+	"server.disable",
+	"server.enable",
+] as const;
+export type AuditAction = (typeof AUDIT_ACTIONS)[number];
+
+/** 設定の変更の記録(docs/arch.md)。消さない。変更と同じ batch で書く。 */
+export const auditLog = sqliteTable(
+	"audit_log",
+	{
+		id: integer("id").primaryKey({ autoIncrement: true }),
+		at: text("at").notNull(),
+		/** 変更した利用者の email。 */
+		actor: text("actor").notNull(),
+		action: text("action", { enum: AUDIT_ACTIONS }).notNull(),
+		/** 対象のサーバーの id。将来サーバーを消しても記録を残すため、外部キーにしない。 */
+		targetId: text("target_id").notNull(),
+		/** JSON: 変わった項目の { before, after }。 */
+		detail: text("detail").notNull(),
+	},
+	(t) => [index("audit_log_at_idx").on(t.at)],
+);
