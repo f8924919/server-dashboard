@@ -271,3 +271,67 @@ describe("429 のログ", () => {
 		expect(warn).toHaveBeenCalledTimes(1);
 	});
 });
+
+describe("ログイン", () => {
+	afterEach(() => vi.restoreAllMocks());
+
+	function recording(r: FakeRegistry) {
+		const seen: string[] = [];
+		const inner = r.fetch;
+		r.fetch = (req) => {
+			seen.push(
+				`${req.method} ${new URL(req.url).hostname} ${req.headers.get("Authorization") ?? "-"}`,
+			);
+			return inner(req);
+		};
+		return seen;
+	}
+	const basic = `Basic ${btoa("me:pat-1")}`;
+	const creds = { "docker.io": { username: "me", password: "pat-1" } };
+
+	it("docker.io の token の要求にだけ Basic で付け、manifest とほかのレジストリには付けない", async () => {
+		const r = new FakeRegistry();
+		r.tag("registry-1.docker.io", "library/nginx", "latest", dg("a"));
+		r.tag("ghcr.io", "a/b", "latest", dg("a"));
+		r.index(dg("a"), [["arm64", dg("b")]]);
+		const seen = recording(r);
+		const c = new RegistryClient(r.fetch, 20, creds);
+		await c.manifest("docker.io", "library/nginx", "latest", "HEAD");
+		await c.manifest("ghcr.io", "a/b", "latest", "HEAD");
+		expect(seen).toEqual([
+			"HEAD registry-1.docker.io -",
+			`GET auth.docker.io ${basic}`,
+			"HEAD registry-1.docker.io Bearer tok:repository:library/nginx:pull",
+			"HEAD ghcr.io -",
+			"GET ghcr.io -",
+			"HEAD ghcr.io Bearer tok:repository:a/b:pull",
+		]);
+	});
+
+	it("ログインを拒まれたら警告し、その回は匿名で取る", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const r = new FakeRegistry();
+		r.tag("registry-1.docker.io", "library/nginx", "latest", dg("a"));
+		r.tag("registry-1.docker.io", "library/redis", "latest", dg("a"));
+		r.index(dg("a"), [["arm64", dg("b")]]);
+		const inner = r.fetch;
+		r.fetch = async (req) =>
+			req.headers.get("Authorization")?.startsWith("Basic ")
+				? new Response(null, { status: 401 })
+				: inner(req);
+		const seen = recording(r);
+		const c = new RegistryClient(r.fetch, 20, creds);
+		const h = await c.manifest("docker.io", "library/nginx", "latest", "HEAD");
+		expect(h.digest).toBe(dg("a"));
+		await c.manifest("docker.io", "library/redis", "latest", "HEAD");
+		expect(seen.filter((l) => l.includes("Basic"))).toEqual([
+			`GET auth.docker.io ${basic}`,
+		]);
+		expect(warn).toHaveBeenCalledTimes(1);
+		expect(warn.mock.calls[0]?.[1]).toEqual({
+			registry: "docker.io",
+			status: 401,
+		});
+		expect(JSON.stringify(warn.mock.calls)).not.toContain("pat-1");
+	});
+});

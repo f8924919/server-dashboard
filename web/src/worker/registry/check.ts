@@ -12,6 +12,7 @@ import {
 } from "../db/schema";
 import {
 	BudgetExhausted,
+	type Credentials,
 	configDigestOf,
 	type Fetcher,
 	isIndex,
@@ -264,6 +265,7 @@ export async function runImageChecks(
 	fetcher: Fetcher,
 	now: Date,
 	budget = REQUEST_BUDGET,
+	credentials: Partial<Record<Registry, Credentials>> = {},
 ): Promise<{ checked: number; due: number; used: number }> {
 	const nowIso = now.toISOString();
 	const groups = await gatherGroups(d1);
@@ -323,7 +325,7 @@ export async function runImageChecks(
 			),
 		);
 
-	const client = new RegistryClient(fetcher, budget);
+	const client = new RegistryClient(fetcher, budget, credentials);
 	/** 回数制限(429)を返したレジストリには、この回はもう送らない。 */
 	const limited = new Set<Registry>();
 	const checks: (Outcome["check"] & { ref: string; arch: string })[] = [];

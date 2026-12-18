@@ -159,6 +159,25 @@ describe("最新と更新あり(両側)", () => {
 		expect(d.updates).toBe(0);
 	});
 
+	it("ログインの情報を渡すと、docker.io の token の要求にだけ付ける", async () => {
+		await ingest("rc-arm", "arm64", [{}]);
+		const r = registry({ head: L, arm: P_OLD });
+		const seen: string[] = [];
+		const inner = r.fetch;
+		const fetcher: typeof r.fetch = (req) => {
+			seen.push(
+				`${new URL(req.url).hostname} ${req.headers.get("Authorization") ?? "-"}`,
+			);
+			return inner(req);
+		};
+		await runImageChecks(env.DB, fetcher, T0, undefined, {
+			"docker.io": { username: "u", password: "p" },
+		});
+		expect(seen).toContain(`auth.docker.io Basic ${btoa("u:p")}`);
+		expect(seen.filter((l) => l.includes("Basic"))).toHaveLength(1);
+		expect((await updates("rc-arm")).items[0]?.update.status).toBe("latest");
+	});
+
 	it("ほかの arch だけが変わった(index だけが変わった)なら最新", async () => {
 		await ingest("rc-arm", "arm64", [{}]);
 		const r = registry({ head: H, arm: P_OLD, amd: A_NEW });

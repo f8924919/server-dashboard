@@ -35,7 +35,7 @@ CI(`.github/workflows/ci.yml`)が PR と `main` で同じものを実行する�
 ## 復旧できないもの、利用者が自力で直せなくなる操作
 
 - 本番の D1 のテーブルや行の削除、列の削除や型変更。D1 の Time Travel で戻せる期間を過ぎると戻せない。
-- 秘密の公開: Service Token、Cloudflare の API Token をコミットやログに出すこと。パブリックリポジトリなので、出したら失効させるしかない。
+- 秘密の公開: Service Token、Cloudflare の API Token、Docker Hub の Personal access token をコミットやログに出すこと。パブリックリポジトリなので、出したら失効させるしかない。
 - Access のポリシーや Worker のルートの変更で、画面や API が保護の外に出ること。
 
 ## 追加の検証や独立評価を行う変更

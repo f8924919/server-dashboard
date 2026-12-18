@@ -1,5 +1,6 @@
 /**
- * コンテナレジストリ(Distribution API)を匿名で読む。GET と HEAD だけ。
+ * コンテナレジストリ(Distribution API)を読む。GET と HEAD だけ。匿名で読み、ログインの情報があるレジストリ
+ * (docker.io)だけ、token の発行元に Basic 認証で送る。
  * 外への要求は予算で数え、転送には従わず、本文の大きさと時間に上限を設ける。
  */
 import type { CheckError } from "../db/schema";
@@ -138,6 +139,9 @@ async function log429(
 	});
 }
 
+/** レジストリへのログイン。token を取る要求にだけ、Basic 認証で付ける。 */
+export type Credentials = { username: string; password: string };
+
 /**
  * 1 回の Cron の間だけ使う。challenge(レジストリごと)と token(リポジトリごと)を使い回す。
  */
@@ -148,9 +152,13 @@ export class RegistryClient {
 	private readonly memo = new Map<string, ManifestResponse>();
 	used = 0;
 
+	/** ログインを拒まれたレジストリ。この回は匿名で取る。 */
+	private readonly rejected = new Set<Registry>();
+
 	constructor(
 		private readonly fetcher: Fetcher,
 		readonly budget: number,
+		private readonly credentials: Partial<Record<Registry, Credentials>> = {},
 	) {}
 
 	get remaining(): number {
@@ -201,9 +209,26 @@ export class RegistryClient {
 		const q = new URLSearchParams();
 		if (ch.service) q.set("service", ch.service);
 		q.set("scope", `repository:${repo}:pull`);
+		const cred = this.rejected.has(registry)
+			? undefined
+			: this.credentials[registry];
+		const headers: Record<string, string> = {};
+		if (cred) {
+			headers.Authorization = `Basic ${btoa(`${cred.username}:${cred.password}`)}`;
+		}
 		const res = await this.send(
-			this.request(`${u.origin}${u.pathname}?${q}`, "GET", {}),
+			this.request(`${u.origin}${u.pathname}?${q}`, "GET", headers),
 		);
+		if (cred && (res.status === 401 || res.status === 403)) {
+			// 誤った Secret で、すべてのイメージを unauthorized にしない。
+			await res.body?.cancel();
+			this.rejected.add(registry);
+			console.warn("レジストリがログインを拒んだ。この回は匿名で取る", {
+				registry,
+				status: res.status,
+			});
+			return this.token(registry, repo);
+		}
 		if (res.status !== 200) {
 			if (res.status === 429) await log429(res, registry, "token");
 			else await res.body?.cancel();
