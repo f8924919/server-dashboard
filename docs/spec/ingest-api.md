@@ -142,9 +142,11 @@ Content-Type: application/json
 ### 確認(Cron、毎時)
 
 - 有効なサーバーのコンテナから、(参照, サーバーの `host.arch`)の組を集める。`repo_digests` が空のもの、正規化できないもの、一覧に無いレジストリのものは問い合わせない。
-- `image_checks` の行のうち、確かめてから 50 分を過ぎたものを、まだ確かめていないもの、古いものの順に確かめる。`unauthorized` と `not_found` で終わったものは 24 時間おきで、ほかのものの後に回す(存在しない参照を大量に送られても、ほかの参照の確認を止めないため)。回数制限(429)を返したレジストリには、その回はもう送らない。1 回の Cron の外への要求は 40 回まで(Workers の無料プランの上限 50 に収める)。参照を始める前に、その参照の最大の回数が残っていることを確かめる。
+- `image_checks` の行のうち、確かめてから 50 分を過ぎたものを、まだ確かめていないもの、古いものの順に確かめる。`unauthorized` と `not_found` で終わったものは 24 時間おきで、ほかのものの後に回す(存在しない参照を大量に送られても、ほかの参照の確認を止めないため)。回数制限(429)を返したレジストリには、その回はもう送らない。429 は、段階と本文の先頭、回数のヘッダーをログに出す。1 回の Cron の外への要求は 40 回まで(Workers の無料プランの上限 50 に収める)。参照を始める前に、その参照の最大の回数が残っていることを確かめる。
 - 1 つの参照の確認:
   1. 匿名で HEAD を送り、401 の challenge から token を取る(scope は自分で作る)。challenge と token は Cron の中で使い回す。
+     - docker.io は、Worker の Secret `DOCKERHUB_USERNAME` と `DOCKERHUB_TOKEN` が両方あれば、token を取る要求にだけ Basic 認証で付ける(送り先は、一覧で認めた token の発行元 `auth.docker.io` だけ)。manifest の要求とログには出さない。片方だけなら、どちらも無いものとして匿名で取る。
+     - ログインが 401 / 403 で拒まれたら、警告をログに出し、その回の docker.io は匿名で取り直す(誤った Secret で、すべてのイメージを `unauthorized` にしないため)。
   2. token 付きで、タグの manifest に HEAD を送る(Accept は OCI と Docker の index と manifest)。`Docker-Content-Digest` をタグの digest として必ず保存する。
   3. どのコンテナでも、タグの digest が手元の digest と一致すれば、ここで終わる。
   4. 一致しないものがあれば、タグの index を GET し(Content-Type が無ければ本文で index かを見分ける)、`os` が linux で `architecture` が `host.arch` の manifest の digest を取る(タグが単一の manifest なら、その digest)。候補が無ければ `no_platform`、複数なら `ambiguous_platform`。

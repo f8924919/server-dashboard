@@ -12,6 +12,7 @@ import {
 } from "../db/schema";
 import {
 	BudgetExhausted,
+	type Credentials,
 	configDigestOf,
 	type Fetcher,
 	isIndex,
@@ -138,7 +139,9 @@ function dueOrder(a: ImageCheck | undefined, b: ImageCheck | undefined) {
 
 /** 1 つの参照の確認に要る、外への要求の最大の数。 */
 function maxRequests(client: RegistryClient, g: Group): number {
-	const auth = client.knowsChallenge(g.registry) ? 1 : 2; // 匿名の HEAD と token
+	const auth =
+		(client.knowsChallenge(g.registry) ? 1 : 2) + // 匿名の HEAD と token
+		(client.mayRetryLogin(g.registry) ? 1 : 0); // ログインを拒まれた後の匿名の token
 	// HEAD、index、手元の digest、config
 	return auth + 1 + 1 + MAX_LOCAL_PER_REF + 1;
 }
@@ -264,6 +267,7 @@ export async function runImageChecks(
 	fetcher: Fetcher,
 	now: Date,
 	budget = REQUEST_BUDGET,
+	credentials: Partial<Record<Registry, Credentials>> = {},
 ): Promise<{ checked: number; due: number; used: number }> {
 	const nowIso = now.toISOString();
 	const groups = await gatherGroups(d1);
@@ -323,7 +327,7 @@ export async function runImageChecks(
 			),
 		);
 
-	const client = new RegistryClient(fetcher, budget);
+	const client = new RegistryClient(fetcher, budget, credentials);
 	/** 回数制限(429)を返したレジストリには、この回はもう送らない。 */
 	const limited = new Set<Registry>();
 	const checks: (Outcome["check"] & { ref: string; arch: string })[] = [];

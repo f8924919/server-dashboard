@@ -39,14 +39,15 @@
 | `ACCESS_AUD` | 1-5 の AUD |
 | `OPERATOR_EMAILS` | 設定を変えられる人のメールアドレス(カンマ区切り)。Access で許可したものと同じ |
 
-3. まだなら、`docs/workflow.md` の「リポジトリの設定」(main のルールセット、secret scanning など)も行う。
+3. 任意: Docker Hub のイメージの確認が「判定不能(レジストリの回数制限)」になるなら、下の「Docker Hub にログインする」を行う。
+4. まだなら、`docs/workflow.md` の「リポジトリの設定」(main のルールセット、secret scanning など)も行う。
 
 ## 3. 初回のデプロイ
 
 1. 1 と 2 を済ませてから、デプロイの workflow を含む PR をマージする(先にマージすると、Secret が無いので「Set the D1 database id」で失敗する。Cloudflare には何もしないので、準備の後に Run workflow で動かし直せばよい)。`main` への push で、Actions の「Deploy」が動く。動かなければ、Actions の「Deploy」から Run workflow で `main` を選んで動かす。
 2. ログで確かめる。
    - 「Apply D1 migrations」で、`0000` から最新までが適用されている。
-   - 「Deploy」で、Secret が 3 つ(`(hidden)`)あり、エラーなく終わる。
+   - 「Deploy」で、Secret が 3 つ(`(hidden)`。Docker Hub にログインする設定を足したら 5 つ)あり、エラーなく終わる。
    - 失敗したら、ログの最後のエラーを見る(権限なら 1-6、Secret が空なら 2-2)。直してから Run workflow で動かし直す。マイグレーションは適用済みのものを飛ばすので、動かし直してよい。
 3. **Access を通らない経路が無いこと**: Workers & Pages の `server-dashboard` の Settings の Domains & Routes で、workers.dev と Preview URLs が無効(Disabled)になっている。
 4. **ホスト名を付ける**: Workers & Pages の `server-dashboard` の Settings の Domains & Routes で、Custom domain として 1-5 のホスト名を足す。これで初めて外から届く(前の項目のとおり、`workers.dev` とプレビューの URL は無効)。
@@ -95,3 +96,25 @@ unset CF_ID CF_SECRET
 ## Secret を変えるとき
 
 GitHub の Environment `production` の Secret を直し、Actions の「Deploy」を Run workflow で動かす。Worker の Secret は、デプロイのたびに Environment の値で上書きされるので、Cloudflare のダッシュボードで直しても次のデプロイで戻る。
+
+任意の Secret(`DOCKERHUB_USERNAME` と `DOCKERHUB_TOKEN`)は、Environment から消しても Worker には残る(wrangler は渡さなかった Secret を消さない)。やめるときは、Environment から 2 つとも消し、Workers & Pages の `server-dashboard` の Settings の Variables and Secrets で、2 つとも消す。
+
+## Docker Hub にログインする
+
+Docker Hub は、匿名の回数を IP ごとに数える。Workers の外向きの IP はほかの利用者と共有されるので、こちらの要求が少なくても回数制限(429)になることがある。アカウントでログインすると、アカウントごとに数えられる。
+
+1. Docker Hub のアカウント(無料でよい)で、Account settings の Personal access tokens から Generate new token を選ぶ。
+   - Access permissions の Repository permissions は「Repo Public Read-only」(既定)。ほかの権限は付けない。
+   - Expiration date は任意。期限を付けたら、切れる前にこの手順で作り直す。
+   - 作ったときにしか表示されないので、控える。
+2. GitHub の Environment `production` の Secret に、次の 2 つを足す。片方だけだと、デプロイの workflow が止める。
+
+| 名前 | 値 |
+|---|---|
+| `DOCKERHUB_USERNAME` | Docker Hub のユーザー名 |
+| `DOCKERHUB_TOKEN` | 1 の Personal access token |
+
+3. Actions の「Deploy」を Run workflow で動かす。「Deploy」のログで、Secret が 5 つ書かれたと出ることを確かめる。
+4. 次の毎時 41 分の後に、Workers の Observability で確かめる。
+   - 「レジストリがログインを拒んだ」が出ていれば、ユーザー名か token が違う(その回は匿名で確かめている)。直して 3 から。
+   - 「レジストリが回数制限(429)を返した」が docker.io で出続けるなら、報告する。

@@ -2,7 +2,8 @@ import { createApp } from "./app";
 import { remoteKeyResolver } from "./auth";
 import { CRONS } from "./cron";
 import { pruneMetrics } from "./ingest/store";
-import { runImageChecks } from "./registry/check";
+import { REQUEST_BUDGET, runImageChecks } from "./registry/check";
+import { registryCredentials } from "./registry/credentials";
 
 const app = createApp({ getKey: remoteKeyResolver });
 
@@ -16,7 +17,13 @@ export default {
 				return;
 			case CRONS.imageChecks:
 				ctx.waitUntil(
-					runImageChecks(env.DB, (req) => fetch(req), now).then((r) =>
+					runImageChecks(
+						env.DB,
+						(req) => fetch(req),
+						now,
+						REQUEST_BUDGET,
+						registryCredentials(env),
+					).then((r) =>
 						console.log(
 							`image checks: ${r.checked}/${r.due} 件、外への要求 ${r.used} 回`,
 						),
