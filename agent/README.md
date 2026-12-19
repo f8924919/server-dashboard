@@ -20,7 +20,7 @@
    curl -fLO https://github.com/f8924919/server-dashboard/releases/download/agent/vX.Y.Z/server-agent_X.Y.Z-1_amd64.deb
    ```
 
-2. このリポジトリの workflow で作られたものかを確かめます。`gh` があれば、ビルドの証明で確かめます(無ければ、手元の PC で同じファイルを確かめてから送ります)。
+2. このリポジトリの workflow で作られたものかを確かめます。`gh` があれば、ビルドの証明で確かめます(証明は GitHub の API から取るので、`gh auth login` が要ります。`gh` が無ければ、手元の PC で同じファイルを確かめてから送ります)。
 
    ```bash
    gh attestation verify server-agent-X.Y.Z-1.x86_64.rpm --repo f8924919/server-dashboard --signer-workflow f8924919/server-dashboard/.github/workflows/release-agent.yml --source-ref refs/tags/agent/vX.Y.Z

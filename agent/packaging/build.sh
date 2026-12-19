@@ -1,6 +1,6 @@
 #!/bin/sh
-# エージェントの .rpm と .deb(amd64、arm64)と SHA256SUMS を作る。agent/ で実行する。
-# 使い方: packaging/build.sh <版 x.y.z> <出力先>
+# エージェントの .rpm と .deb(amd64、arm64)と SHA256SUMS を作る。
+# 使い方: packaging/build.sh <版 x.y.z> <出力先(空か、無いディレクトリ)>
 set -eu
 
 VERSION=${1:?版(x.y.z)を渡す}
@@ -12,6 +12,15 @@ fi
 
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
+# 前の版が残っていると、SHA256SUMS とリリースに混ざる。
+if [ -n "$(ls -A "$OUT")" ]; then
+	echo "出力先が空ではない: ${OUT}" >&2
+	exit 1
+fi
+cd "$(dirname "$0")/.."
+# 同じコミットからは同じパッケージができるよう、時刻をコミットの時刻にそろえる。
+SOURCE_DATE_EPOCH=$(git log -1 --format=%ct 2>/dev/null || echo 0)
+export SOURCE_DATE_EPOCH
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK" .build' EXIT
 

@@ -36,6 +36,11 @@ contents:
     dst: /usr/share/server-agent/config.example.json
     file_info:
       mode: 0644
+  # rpm はディレクトリを明示しないと持ち主にならず、削除後に空のディレクトリが残る。
+  - dst: /usr/share/server-agent
+    type: dir
+    file_info:
+      mode: 0755
 
 scripts:
   preinstall: packaging/scripts/preinstall.sh

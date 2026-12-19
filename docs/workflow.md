@@ -48,7 +48,8 @@ PR と `main` への push で動かす。
 
 - `main` の上のコミットに `agent/vX.Y.Z` の形のタグを付けて push すると、`.github/workflows/release-agent.yml` が、amd64 と arm64 の `.rpm` と `.deb`、`SHA256SUMS` を GitHub Releases に出し、ビルドの証明(artifact attestation)を付ける。パッケージは nfpm で作る(`agent/packaging/`)。
   - タグの形が違うか、タグのコミットが `main` に無ければ、workflow が止める。pre-release(`-rc` など)は扱わない。
-  - 付け方の例: `git tag agent/v0.1.0 origin/main && git push origin agent/v0.1.0`。
+  - 付け方の例: `git tag agent/v0.1.0 origin/main && git push origin agent/v0.1.0`。タグを付けるコミットの CI(`agent-packages` を含む)が通っていることを先に確かめる(リリースの workflow は導入の検査を流さない)。
+  - 公開の job が途中で落ちたら、そのまま再実行してよい(残った下書きの Release は消してから作り直す)。
   - 最初のリリースの前に、PR の CI(`agent-packages`)で、更新で timer を無効にしないことを確かめておく(更新のときに動くのは古い版の削除前のスクリプトなので、出した後では直せない)。
 - エージェントの版は、取り込みで送られ、ダッシュボードに表示される。古い版のサーバーが分かる。
 - 取り込み API の互換のない変更は、Worker を先に出し(新旧の両方を受け付ける)、その後でエージェントを更新する。

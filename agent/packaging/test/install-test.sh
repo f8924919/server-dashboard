@@ -124,7 +124,7 @@ else
 fi
 grep -q 'disable server-agent.timer' "$LOG" || fail "削除で timer を無効にしない: $(cat "$LOG")"
 grep -q 'stop server-agent.timer server-agent.service' "$LOG" || fail "削除で止めない: $(cat "$LOG")"
-for f in /usr/bin/server-agent /usr/lib/systemd/system/server-agent.service /usr/lib/systemd/system/server-agent.timer; do
+for f in /usr/bin/server-agent /usr/lib/systemd/system/server-agent.service /usr/lib/systemd/system/server-agent.timer /usr/share/server-agent; do
 	[ ! -e "$f" ] || fail "削除で $f が残った"
 done
 [ "$(sha256sum "$CONFIG")" = "$sum" ] || fail "削除で設定が変わった"

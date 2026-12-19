@@ -25,6 +25,9 @@ updates:
     directory: /agent/packaging/tools
     schedule:
       interval: weekly
+    # tool ディレクティブの nfpm は go.mod で indirect と書かれるので、indirect も対象にする。
+    allow:
+      - dependency-type: all
     groups:
       packaging-tools:
         patterns: ["*"]
