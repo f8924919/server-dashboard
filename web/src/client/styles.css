@@ -467,6 +467,14 @@ td .meter .meter-label {
 	padding: 4px 6px;
 	min-width: 16em;
 }
+.field-hint {
+	display: block;
+	max-width: 32em;
+	margin-top: 4px;
+	color: var(--warning-ink);
+	font-size: 0.85rem;
+	white-space: normal;
+}
 .form-error {
 	color: var(--critical-ink);
 	white-space: normal;
