@@ -1,0 +1,98 @@
+name: Release agent
+
+# エージェントのリリース。タグ agent/vX.Y.Z の push で、.rpm と .deb(amd64、arm64)と SHA256SUMS を
+# GitHub Release に置き、ビルドの証明を付ける。手順と確かめ方は docs/workflow.md と agent/README.md。
+on:
+  push:
+    tags: ["agent/v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-agent
+  cancel-in-progress: false
+
+jobs:
+  # 書き込みの権限なしで、確かめ、テストし、作る。
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check the tag
+        id: tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! printf '%s\n' "$TAG" | grep -Eq '^agent/v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "タグは agent/vX.Y.Z の形にする: $TAG"; exit 1
+          fi
+          # レビューを経た main の上のコミットだけをリリースする。
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "タグのコミットが main に無い: $GITHUB_SHA"; exit 1
+          fi
+          echo "version=${TAG#agent/v}" >>"$GITHUB_OUTPUT"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: agent/go.mod
+          cache: false
+      - name: Check (CI と同じ)
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "gofmt が必要なファイル:"; echo "$unformatted"; exit 1
+          fi
+          go vet ./...
+          go test ./...
+      - name: Build packages
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: packaging/build.sh "$VERSION" "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+
+  # 書き込みの権限は、証明を付けて Release を作るこのジョブだけに渡す。
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.rpm
+            dist/*.deb
+            dist/SHA256SUMS
+      # Immutable releases の下でも成果物を付けられるよう、下書きで作り、付けてから公開する。
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          # 前の実行が途中で落ちて下書きが残っていれば、消してから作り直す(タグは残る)。
+          if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>/dev/null)" = "true" ]; then
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "server-agent $VERSION" --generate-notes
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest

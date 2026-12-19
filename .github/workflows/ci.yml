@@ -72,3 +72,52 @@ jobs:
           version: v2.16.0
           working-directory: agent
       - run: go test ./...
+
+  # パッケージ(.rpm、.deb)を作り、コンテナの中で入れる・上げる・入れ直す・外すを確かめる(agent/packaging/test/)。
+  # 版 A と B を別々に作り、更新で timer を無効にしないこと、削除で無効にすることを、記録するだけの systemctl で確かめる。
+  agent-packages:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: amd64
+          # arm64 は VPS(Oracle Linux、aarch64)に近い形で試す。
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        working-directory: agent
+    env:
+      # イメージは digest で固定する(複数の arch を含む index の digest)。
+      UBUNTU: ubuntu@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
+      ALMALINUX: almalinux@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047
+      ORACLELINUX: oraclelinux@sha256:0b039116701ac3103adcbb51a7489da51ed9f3e8f4ae4c66f65e9c6a3aa6994d
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: agent/go.mod
+          cache: false
+      - name: Build packages (A and B)
+        run: |
+          packaging/build.sh 0.0.1 "$RUNNER_TEMP/pkg-a"
+          packaging/build.sh 0.0.2 "$RUNNER_TEMP/pkg-b"
+      - name: Install tests (amd64)
+        if: matrix.arch == 'amd64'
+        run: |
+          t() { packaging/test/run.sh "$1" "$2" "$3" amd64 "$RUNNER_TEMP/pkg-a" "$RUNNER_TEMP/pkg-b"; }
+          t "$UBUNTU" deb useradd
+          t "$UBUNTU" deb sysusers
+          t "$UBUNTU" deb nss-conflict
+          t "$ALMALINUX" rpm sysusers
+          t "$ALMALINUX" rpm useradd
+      - name: Install tests (arm64)
+        if: matrix.arch == 'arm64'
+        run: |
+          t() { packaging/test/run.sh "$1" "$2" "$3" arm64 "$RUNNER_TEMP/pkg-a" "$RUNNER_TEMP/pkg-b"; }
+          t "$ORACLELINUX" rpm sysusers
+          t "$UBUNTU" deb useradd

@@ -46,14 +46,22 @@ PR と `main` への push で動かす。
 
 ## エージェントのリリース
 
-- `agent/v0.1.0` の形のタグを付けると、GoReleaser が GitHub Releases に amd64 と arm64 のバイナリとチェックサムを出す。
+- `main` の上のコミットに `agent/vX.Y.Z` の形のタグを付けて push すると、`.github/workflows/release-agent.yml` が、amd64 と arm64 の `.rpm` と `.deb`、`SHA256SUMS` を GitHub Releases に出し、ビルドの証明(artifact attestation)を付ける。パッケージは nfpm で作る(`agent/packaging/`)。
+  - タグの形が違うか、タグのコミットが `main` に無ければ、workflow が止める。pre-release(`-rc` など)は扱わない。
+  - 付け方の例: `git tag agent/v0.1.0 origin/main && git push origin agent/v0.1.0`。タグを付けるコミットの CI(`agent-packages` を含む)が通っていることを先に確かめる(リリースの workflow は導入の検査を流さない)。
+  - 公開の job が途中で落ちたら、そのまま再実行してよい(残った下書きの Release は消してから作り直す)。
+  - 最初のリリースの前に、PR の CI(`agent-packages`)で、更新で timer を無効にしないことを確かめておく(更新のときに動くのは古い版の削除前のスクリプトなので、出した後では直せない)。
 - エージェントの版は、取り込みで送られ、ダッシュボードに表示される。古い版のサーバーが分かる。
 - 取り込み API の互換のない変更は、Worker を先に出し(新旧の両方を受け付ける)、その後でエージェントを更新する。
-- サーバーへの導入と更新は、MVP では手作業(バイナリの配置と systemd の設定)。手順は `agent/README.md` に書く。
+- サーバーへの導入、更新、削除は、パッケージを手で入れる(`dnf install ./…rpm`、`apt install ./…deb`)。自前のパッケージのリポジトリと、エージェントが自分を更新する仕組みは作らない。手順は `agent/README.md`。
+- リポジトリの設定(所有者が GitHub で行う):
+  - Settings の Rules の Rulesets で、タグのルールセットを作る。対象は `agent/v*`、Restrict creations、Restrict updates、Restrict deletions を有効にし、Bypass list に自分だけを入れる。
+  - Settings の General の Releases で、Immutable releases を有効にする(公開後に成果物を差し替えられなくする)。
+  - Settings の Environments で、`release` を作る。Deployment branches and tags を「Selected branches and tags」にし、タグ `agent/v*` だけを足す。
 
 ## 依存の更新
 
-- Dependabot(npm、Go modules、GitHub Actions)を週 1 回、種類ごとにまとめて出す。
+- Dependabot(npm、Go modules、GitHub Actions)を週 1 回、種類ごとにまとめて出す。Go modules は、`agent/` と、パッケージを作る道具の `agent/packaging/tools/`(nfpm)。
 - CI が通れば取り込む。メジャーの更新は、変更点を読んでから取り込む。
 
 ## 版と変更の記録

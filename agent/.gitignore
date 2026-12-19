@@ -1,2 +1,4 @@
 /server-agent
 /dist/
+# packaging/build.sh が作る一時のバイナリ
+/.build/
