@@ -44,9 +44,10 @@ func Post(ctx context.Context, client *http.Client, endpoint, clientID, clientSe
 	resBody, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
 
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		head := strings.TrimSpace(string(resBody))
-		if len(head) > 300 {
-			head = head[:300]
+		head := oneLine(string(resBody), maxErrorBody)
+		if isHTML(res.Header.Get("Content-Type"), resBody) {
+			// Worker の応答は JSON。HTML は Access か、Worker でないサーバー(ホスト名の誤り)が返したもの。
+			return out, fmt.Errorf("HTTP %d(HTML の応答。endpoint のホスト名と、Access のポリシーと Token を確かめる): %s", res.StatusCode, head)
 		}
 		return out, fmt.Errorf("HTTP %d: %s", res.StatusCode, head)
 	}
@@ -54,6 +55,25 @@ func Post(ctx context.Context, client *http.Client, endpoint, clientID, clientSe
 		return out, fmt.Errorf("応答を読めない: %w", err)
 	}
 	return out, nil
+}
+
+// maxErrorBody は、エラーの文に入れる応答の本文の長さの上限(文字)。
+const maxErrorBody = 300
+
+// oneLine は、空白と改行をまとめて 1 行にし、先頭の n 文字にする(ログを 1 行に保つ)。
+func oneLine(s string, n int) string {
+	r := []rune(strings.Join(strings.Fields(s), " "))
+	if len(r) > n {
+		r = r[:n]
+	}
+	return string(r)
+}
+
+func isHTML(contentType string, body []byte) bool {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(contentType)), "text/html") {
+		return true
+	}
+	return bytes.HasPrefix(bytes.TrimSpace(body), []byte("<"))
 }
 
 // NewClient は、送信用の HTTP クライアントを返す。リダイレクトには従わない

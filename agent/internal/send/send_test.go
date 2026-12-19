@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestPostSendsHeadersAndBody(t *testing.T) {
@@ -53,6 +54,49 @@ func TestPostNon2xxIsErrorWithoutSecret(t *testing.T) {
 	}
 	if len(msg) > 400 {
 		t.Errorf("本文の先頭だけを出す: %d 文字", len(msg))
+	}
+}
+
+// ホスト名を誤ると、Worker でないサーバーの既定ページ(複数行の HTML)が返る。1 行にまとめ、確かめる所を示す。
+func TestPostHTMLErrorIsOneLineWithHint(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, "<!DOCTYPE html>\n<html>\n  <head><title>Welcome</title></head>\n"+strings.Repeat("あ", 500))
+	}))
+	defer srv.Close()
+
+	_, err := Post(context.Background(), srv.Client(), srv.URL, "id.access", "s3cret", []byte(`{}`))
+	if err == nil {
+		t.Fatal("404 なのにエラーにならない")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "\n") {
+		t.Errorf("1 行にする: %q", msg)
+	}
+	if !strings.Contains(msg, "HTTP 404") || !strings.Contains(msg, "ホスト名") || !strings.Contains(msg, "<!DOCTYPE html> <html> <head>") {
+		t.Errorf("err = %q", msg)
+	}
+	if !utf8.ValidString(msg) {
+		t.Error("文字の途中で切っている")
+	}
+	if n := utf8.RuneCountInString(msg); n > 400 {
+		t.Errorf("本文の先頭だけを出す: %d 文字", n)
+	}
+}
+
+// Worker の拒否(JSON)には、HTML の案内を付けない。
+func TestPostJSONErrorHasNoHTMLHint(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"error":"forbidden"}`)
+	}))
+	defer srv.Close()
+
+	_, err := Post(context.Background(), srv.Client(), srv.URL, "id.access", "s3cret", []byte(`{}`))
+	if err == nil || err.Error() != `HTTP 403: {"error":"forbidden"}` {
+		t.Errorf("err = %v", err)
 	}
 }
 
