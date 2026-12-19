@@ -25,9 +25,10 @@ updates:
     directory: /agent/packaging/tools
     schedule:
       interval: weekly
-    # tool ディレクティブの nfpm は go.mod で indirect と書かれるので、indirect も対象にする。
+    # 対象は nfpm だけ。tool ディレクティブの nfpm は go.mod で indirect と書かれるので名前で指す。
+    # nfpm の依存は、nfpm の版が決めたものを使う(個別に上げない)。
     allow:
-      - dependency-type: all
+      - dependency-name: github.com/goreleaser/nfpm/v2
     groups:
       packaging-tools:
         patterns: ["*"]
