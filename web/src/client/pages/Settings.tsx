@@ -7,6 +7,7 @@ import type {
 	SettingsServer,
 	SettingsServersResponse,
 } from "../../shared/api";
+import { clientIdHint } from "../../shared/clientId";
 import { getJson, sendJson } from "../api";
 import { dateTime, relativeTime } from "../format";
 import { QueryState } from "../QueryState";
@@ -166,6 +167,7 @@ function ServerRow({ server: s }: { server: SettingsServer }) {
 							placeholder="xxxxxxxx.access"
 							required
 						/>
+						<ClientIdHint value={clientId} />
 					</td>
 				</>
 			) : (
@@ -213,6 +215,17 @@ function ServerRow({ server: s }: { server: SettingsServer }) {
 	);
 }
 
+/** Client ID がよくある形と違うときの警告。保存は止めない。 */
+function ClientIdHint({ value }: { value: string }) {
+	const hint = clientIdHint(value);
+	if (!hint) return null;
+	return (
+		<span className="field-hint" role="status">
+			{hint}
+		</span>
+	);
+}
+
 function RegisterForm() {
 	const [name, setName] = useState("");
 	const [clientId, setClientId] = useState("");
@@ -253,6 +266,7 @@ function RegisterForm() {
 						placeholder="xxxxxxxx.access"
 						required
 					/>
+					<ClientIdHint value={clientId} />
 				</label>
 				<button type="submit" disabled={m.isPending}>
 					{m.isPending ? "登録中…" : "登録"}
