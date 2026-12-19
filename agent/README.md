@@ -6,60 +6,74 @@
 
 ## 導入(root で行う)
 
-コマンドは、リポジトリの `agent/` で実行します(`deploy/...` はそこからの相対パスです)。
+パッケージ(`.rpm` か `.deb`)を、[GitHub Releases](https://github.com/f8924919/server-dashboard/releases) の最新の `agent/vX.Y.Z` から取って入れます。以下の `X.Y.Z` は、その版に読み替えます。
 
-1. バイナリを置きます。今はリリースが無いので、手元でビルドします(Go 1.24 以上)。
-
-   ```bash
-   cd agent
-   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o server-agent ./cmd/server-agent
-   ```
-
-   ARM のサーバー(`uname -m` が `aarch64`)では `GOARCH=arm64` にします。
+1. パッケージを取ります。arch は `uname -m` で確かめます(`x86_64` なら rpm は `x86_64`、deb は `amd64`。`aarch64` なら rpm は `aarch64`、deb は `arm64`)。
 
    ```bash
-   install -m 0755 server-agent /usr/local/bin/server-agent
+   curl -fLO https://github.com/f8924919/server-dashboard/releases/download/agent/vX.Y.Z/server-agent-X.Y.Z-1.x86_64.rpm
    ```
 
-2. 専用のローカルユーザーを作ります。LDAP のユーザーは使いません。
+   Ubuntu の例:
 
    ```bash
-   useradd --system --no-create-home --shell /usr/sbin/nologin server-agent
+   curl -fLO https://github.com/f8924919/server-dashboard/releases/download/agent/vX.Y.Z/server-agent_X.Y.Z-1_amd64.deb
    ```
 
-   Docker のあるサーバーでは、`docker` グループに入れます。エージェントは Docker Engine API を読むだけ(GET)ですが、`docker` グループは実質 root と同じ権限です。
+2. このリポジトリの workflow で作られたものかを確かめます。`gh` があれば、ビルドの証明で確かめます(無ければ、手元の PC で同じファイルを確かめてから送ります)。
+
+   ```bash
+   gh attestation verify server-agent-X.Y.Z-1.x86_64.rpm --repo f8924919/server-dashboard --signer-workflow f8924919/server-dashboard/.github/workflows/release-agent.yml --source-ref refs/tags/agent/vX.Y.Z
+   ```
+
+   `gh` が使えなければ、Release の `SHA256SUMS` と照らします(Release ごと書き換えられた場合は見抜けないので、証明の方が強い)。
+
+   ```bash
+   curl -fLO https://github.com/f8924919/server-dashboard/releases/download/agent/vX.Y.Z/SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS
+   ```
+
+3. 入れます。ローカルのシステムユーザー `server-agent`(ホームは `/`、シェルは nologin)が作られ、`/usr/bin/server-agent` と systemd の unit が置かれます。timer はまだ有効になりません。
+
+   ```bash
+   dnf install ./server-agent-X.Y.Z-1.x86_64.rpm
+   ```
+
+   Ubuntu:
+
+   ```bash
+   apt install ./server-agent_X.Y.Z-1_amd64.deb
+   ```
+
+   LDAP などに `server-agent` という名前のユーザーかグループが既にあると、何も置かずに止まります(ローカルのユーザーを作れないため)。名前が重ならないよう、LDAP 側を確かめます。
+
+4. Docker のあるサーバーでは、`docker` グループに入れます。エージェントは Docker Engine API を読むだけ(GET)ですが、`docker` グループは実質 root と同じ権限なので、パッケージは自動では入れません。
 
    ```bash
    usermod -aG docker server-agent
    ```
 
-3. 設定を置きます。`container_runtime` は `docker`、`podman`、`none` のどれかを、`package_manager` は `apt`、`dnf`、`none` のどれかを明示します。パッケージ情報はエージェントが更新せず、OS の定期更新(`apt-daily.timer`、`dnf-makecache.timer`)が作ったものを読むので、そちらを有効にしておきます。Docker の socket が `/var/run/docker.sock` でなければ、`docker_socket` に絶対パスで書きます(省略できます)。
+5. 設定を置きます。`container_runtime` は `docker`、`podman`、`none` のどれかを、`package_manager` は `apt`、`dnf`、`none` のどれかを明示します。パッケージ情報はエージェントが更新せず、OS の定期更新(`apt-daily.timer`、`dnf-makecache.timer`)が作ったものを読むので、そちらを有効にしておきます。Docker の socket が `/var/run/docker.sock` でなければ、`docker_socket` に絶対パスで書きます(省略できます)。
 
    ```bash
-   install -d -m 0750 -o root -g server-agent /etc/server-agent
-   install -m 0600 -o server-agent -g server-agent deploy/config.example.json /etc/server-agent/config.json
+   install -m 0600 -o server-agent -g server-agent /usr/share/server-agent/config.example.json /etc/server-agent/config.json
    ```
 
-   `/etc/server-agent/config.json` を編集し、送信先と、このサーバーの Service Token を入れます。送信先は `https://<ダッシュボードのホスト名>/api/ingest` の形で、パスが違うとエージェントは送りません(書き間違えた URL に Token を送らないため)。確かめるのはパスだけなので、ホスト名を誤ると、そのホストに Token が送られます。ホスト名はダッシュボードを開くときのものと同じか、よく確かめます(誤って送ったら、Token を作り直して古いものを失効させます)。権限が 0600 でないと、エージェントは送りません。
+   `/etc/server-agent/config.json` を編集し、送信先と、このサーバーの Service Token を入れます。送信先は `https://<ダッシュボードのホスト名>/api/ingest` の形で、パスが違うとエージェントは送りません(書き間違えた URL に Token を送らないため)。確かめるのはパスだけなので、ホスト名を誤ると、そのホストに Token が送られます。ホスト名はダッシュボードを開くときのものと同じか、よく確かめます(誤って送ったら、Token を作り直して古いものを失効させます)。権限が 0600 でないと、エージェントは送りません。設定はパッケージに含まれず、更新や削除で上書きも削除もされません。
 
-4. 送らずに、集めた内容を確かめます。`server-agent` ユーザーと、そのグループ(`docker` を含む)の権限で動かします。
+6. 送らずに、集めた内容を確かめます。`server-agent` ユーザーと、そのグループ(`docker` を含む)の権限で動かします。
 
    ```bash
-   setpriv --reuid=server-agent --regid=server-agent --init-groups --no-new-privs -- /usr/local/bin/server-agent -dry-run -config /etc/server-agent/config.json
+   setpriv --reuid=server-agent --regid=server-agent --init-groups --no-new-privs -- /usr/bin/server-agent -dry-run -config /etc/server-agent/config.json
    ```
 
    出力は送る payload そのものです。`errors` は、何も無ければキーごと省かれます。
 
-   `sudo -u` や `su` は使いません。PAM のセッションを開くので、`pam_mkhomedir` や `pam_oddjob_mkhomedir` が設定されたサーバー(LDAP を使うものに多い)では、`server-agent` のホームが作られます(ホームが NFS の上なら、そこに)。`setpriv` は PAM を通りません。systemd から動かすときも PAM を通りません。
+   `sudo -u` や `su` は使いません。PAM のセッションを開くので、`pam_mkhomedir` や `pam_oddjob_mkhomedir` が設定されたサーバー(LDAP を使うものに多い)では、ユーザーのホームが作られることがあります。`setpriv` は PAM を通りません。systemd から動かすときも PAM を通りません。
 
-5. systemd に登録します。設定に送信先と Token を書き終えてから行います。`enable --now` は timer をすぐ動かし、起動から時間がたっていれば、その場で 1 回送ります。
-
-   ```bash
-   install -m 0644 deploy/server-agent.service deploy/server-agent.timer /etc/systemd/system/
-   ```
+7. timer を有効にします。設定に送信先と Token を書き終えてから行います。`enable --now` は timer をすぐ動かし、起動から時間がたっていれば、その場で 1 回送ります。
 
    ```bash
-   systemctl daemon-reload && systemctl enable --now server-agent.timer
+   systemctl enable --now server-agent.timer
    ```
 
    ```bash
@@ -67,17 +81,6 @@
    ```
 
    送れたら `server-agent: 送信した(next_interval_sec=300)` と出ます(「HTTP 200」とは出ません)。失敗したときの見分け方は、下の「送れないとき」にあります。
-
-## 送らずに試す(Token なし)
-
-`-dry-run` では、設定は `container_runtime` と `package_manager` だけで動きます。
-
-```bash
-echo '{"container_runtime":"none","package_manager":"none"}' > /tmp/agent.json
-/usr/local/bin/server-agent -dry-run -config /tmp/agent.json
-```
-
-出力をテストのデータにするときは、ホスト名などの環境固有の値を置き換えてから使います(リポジトリはパブリックです)。
 
 ## 送れないとき
 
@@ -90,9 +93,73 @@ echo '{"container_runtime":"none","package_manager":"none"}' > /tmp/agent.json
 
 ## 更新するとき
 
-- 新しいバイナリを置いてから、設定に新しい項目(`docker_socket` など)を書きます。古いバイナリは知らない項目のある設定を読まず、送りません。
-- endpoint のパスを確かめる版から、`endpoint` が `https://<ホスト名>/api/ingest` の形でないと送りません。更新したら、`journalctl -u server-agent.service` で送れていることを見ます。
-- `deploy/server-agent.service` も置き直し、`systemctl daemon-reload` します。コンテナの収集を足した版から、`TimeoutStartSec` が 3 分です(2 分のままだと、遅いときに途中で止められます)。
+新しい版のパッケージを、導入の 1〜3 と同じように取って確かめ、入れます。timer が有効なら有効のままで、次の起動から新しい版で動きます。設定、ユーザー、`docker` グループの所属はそのままです。
+
+```bash
+dnf install ./server-agent-X.Y.Z-1.x86_64.rpm
+```
+
+Ubuntu は `apt install ./server-agent_X.Y.Z-1_amd64.deb`。
+
+- 設定に新しい項目(`docker_socket` など)を書くのは、新しい版を入れた後にします。古い版は知らない項目のある設定を読まず、送りません。
+- 更新したら、`journalctl -u server-agent.service` で送れていることを見ます。
+- 同じ版を入れ直すときは、`dnf reinstall ./…rpm`、`apt install --reinstall ./…deb` を使います(`dnf install` は同じ版では何もしません)。
+- 前の版に戻すときは、前の版のパッケージを取って `dnf downgrade ./…rpm`、`apt install --allow-downgrades ./…deb` を使います。
+
+## 外すとき
+
+```bash
+dnf remove server-agent
+```
+
+Ubuntu は `apt remove server-agent`。timer と service を止めて無効にし、バイナリと unit を消します。設定(`/etc/server-agent/config.json`、Token を含む)とユーザー `server-agent` は残します(`apt purge` でも残します)。
+
+完全に消すときは、続けて次を行います。
+
+1. 設定とユーザーを消す。
+
+   ```bash
+   rm -r /etc/server-agent && userdel server-agent
+   ```
+
+2. ダッシュボードの設定の画面で、このサーバーを無効にする。
+3. Cloudflare の Access で、このサーバーの Service Token を Service Auth のポリシーから外し、Token を削除する。
+
+## 手で入れたものからの移行
+
+パッケージより前の手順(手でビルドして `/usr/local/bin` と `/etc/systemd/system` に置いたもの)から移ります。設定、Token、ユーザー、`docker` グループの所属はそのまま使えます。
+
+1. 止めて、手で置いたものを消します。`/etc/systemd/system` の unit が残ると、パッケージの unit より優先され、古いバイナリが動き続けます(パッケージを入れたときに警告が出ます)。
+
+   ```bash
+   systemctl disable --now server-agent.timer
+   ```
+
+   ```bash
+   rm /usr/local/bin/server-agent /etc/systemd/system/server-agent.service /etc/systemd/system/server-agent.timer && systemctl daemon-reload
+   ```
+
+2. 導入の 1〜3 でパッケージを入れ、6 で試し、7 で timer を有効にします。
+- `/etc/systemd/system/server-agent.service.d/` に drop-in を置いていれば、それはパッケージの unit にも効きます。
+- 既存のユーザーのホームは `/home/server-agent` のままです。`/` に揃えるなら `usermod -d / server-agent`(任意)。
+
+## 開発
+
+手元でビルドして試します(Go 1.24 以上)。
+
+```bash
+CGO_ENABLED=0 go build -o server-agent ./cmd/server-agent
+```
+
+`-dry-run` では、設定は `container_runtime` と `package_manager` だけで動きます。
+
+```bash
+echo '{"container_runtime":"none","package_manager":"none"}' > /tmp/agent.json && ./server-agent -dry-run -config /tmp/agent.json
+```
+
+出力をテストのデータにするときは、ホスト名などの環境固有の値を置き換えてから使います(リポジトリはパブリックです)。
+
+パッケージは `packaging/build.sh <版> <出力先>` で作り、`packaging/test/run.sh` でコンテナの中で入れる・上げる・外すを確かめます(Docker が要ります。CI の `agent-packages` と同じ)。リリースの手順は [`docs/workflow.md`](../docs/workflow.md) の「エージェントのリリース」にあります。
 
 ## 注意
 

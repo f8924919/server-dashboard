@@ -16,7 +16,7 @@
 CI(`.github/workflows/ci.yml`)が PR と `main` で同じものを実行する。
 
 - `web/` で `pnpm check`: Biome(lint と format)、`wrangler types --check` と `tsc -b`、Vitest(workerd の中で Worker を動かす)、`vite build`、ビルドに開発用の入口が無いことの確認、`wrangler deploy --dry-run`。通らないもの: 本物の Access と、それが出す JWT の形(テストの JWT は自前の鍵で作る)、本番の D1、実際のデプロイ、ブラウザでの画面の表示(手元では `pnpm dev` と架空のデータで見る)。
-- `agent/` で `gofmt -l .`(何も出なければ合格)、`go vet ./...`、`golangci-lint run ./...`、`go test ./...`。通らないもの: 実機の apt、dnf、Docker、`needs-restarting`、systemd の制限の下での動作。実機の出力は testdata や fixture にして読ませる。
+- `agent/` で `gofmt -l .`(何も出なければ合格)、`go vet ./...`、`golangci-lint run ./...`、`go test ./...`。パッケージは CI の `agent-packages`(`packaging/test/`、Docker が要る)。通らないもの: 実機の apt、dnf、Docker、`needs-restarting`、systemd の制限の下での動作。実機の出力は testdata や fixture にして読ませる。
 
 ## 正解の根拠と、誤りの表れ方
 
@@ -43,6 +43,6 @@ CI(`.github/workflows/ci.yml`)が PR と `main` で同じものを実行する�
 - 認証(JWT の検証、Service Token とサーバーの対応付け)を変えたとき、拒否する側(署名・aud・期限の不正、他サーバーの token)と許可する側のテストを足し、独立評価を行う。
 - 取り込み API の形を変えたとき、旧い `schema_version` の fixture が受け付けられることを確かめ、独立評価を行う。
 - D1 のマイグレーションを足すとき、実装前に計画を評価する。列や表を消す・型を変えるマイグレーションは、ユーザーに確認する。
-- `wrangler` の設定(ルート、`workers_dev`、プレビュー)や、GitHub Actions のデプロイ・権限を変えたとき、独立評価を行う。
+- `wrangler` の設定(ルート、`workers_dev`、プレビュー)や、GitHub Actions のデプロイ・リリース・権限を変えたとき、独立評価を行う。
 - サーバーへの操作の機能を足すときは、実装前に仕様と計画を評価する。
 - 画面の文言、並び、見た目だけの変更は対象外。

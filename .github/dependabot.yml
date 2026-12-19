@@ -20,6 +20,15 @@ updates:
       agent:
         patterns: ["*"]
         update-types: [minor, patch]
+  # パッケージを作る道具(nfpm)。agent/ とは別のモジュール。
+  - package-ecosystem: gomod
+    directory: /agent/packaging/tools
+    schedule:
+      interval: weekly
+    groups:
+      packaging-tools:
+        patterns: ["*"]
+        update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
     schedule:
