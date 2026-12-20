@@ -355,10 +355,13 @@ describe("toInfo", () => {
 			stale: false,
 			error: "rate_limited",
 		});
-		expect(toInfo({ ...base, okAt: null, version: null }, now)).toMatchObject({
-			stale: true,
-			url: null,
-		});
+		// 一度も成功していなければ、24 時間たっていても stale にしない(画面は「まだ取れていない」と理由を出す)
+		expect(
+			toInfo(
+				{ ...base, okAt: null, version: null, error: "rate_limited" },
+				now,
+			),
+		).toMatchObject({ stale: false, url: null, error: "rate_limited" });
 		expect(toInfo(null, now)).toBeNull();
 	});
 });

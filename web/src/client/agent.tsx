@@ -53,7 +53,7 @@ export function AgentFact({
 				{release === null
 					? "最新リリース: まだ確認していない"
 					: release.ok_at === null
-						? "最新リリース: まだ取れていない"
+						? `最新リリース: まだ取れていない${release.error ? `(${ERROR_TEXT[release.error] ?? release.error})` : ""}`
 						: `最新リリース ${release.version ?? "なし"}(確認 ${relativeTime(release.ok_at)})`}
 			</span>
 			{release?.stale && (

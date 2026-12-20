@@ -129,7 +129,7 @@ export type AgentReleaseInfo = {
 	checked_at: string;
 	/** 最後の確認の失敗の区分。成功したら null。 */
 	error: string | null;
-	/** 24 時間成功していない(一度も成功していないときを含む)。 */
+	/** 最後の成功から 24 時間を超えた。一度も成功していなければ false。 */
 	stale: boolean;
 };
 
