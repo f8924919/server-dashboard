@@ -129,7 +129,14 @@ Ubuntu は `apt remove server-agent`。timer と service を止めて無効に�
 
 パッケージより前の手順(手でビルドして `/usr/local/bin` と `/etc/systemd/system` に置いたもの)から移ります。設定、Token、ユーザー、`docker` グループの所属はそのまま使えます。
 
-1. 止めて、手で置いたものを消します。`/etc/systemd/system` の unit が残ると、パッケージの unit より優先され、古いバイナリが動き続けます(パッケージを入れたときに警告が出ます)。
+1. 先に、導入の 1〜2 でパッケージを取って確かめます。エージェントが止まる時間を短くするためと、取れなかったときに今の版を動かしたままにするためです。
+2. 設定を控えます。Token が入っているので、root だけが読める場所に置き、移行を確かめたら消します。
+
+   ```bash
+   cp -p /etc/server-agent/config.json /root/config.json.bak
+   ```
+
+3. 止めて、手で置いたものを消します。`/etc/systemd/system` の unit が残ると、パッケージの unit より優先され、古いバイナリが動き続けます(パッケージを入れたときに警告が出ます)。戻せるようにしたければ、消す前に 3 つのファイルを写しておきます。
 
    ```bash
    systemctl disable --now server-agent.timer
@@ -139,7 +146,9 @@ Ubuntu は `apt remove server-agent`。timer と service を止めて無効に�
    rm /usr/local/bin/server-agent /etc/systemd/system/server-agent.service /etc/systemd/system/server-agent.timer && systemctl daemon-reload
    ```
 
-2. 導入の 1〜3 でパッケージを入れ、6 で試し、7 で timer を有効にします。
+4. 導入の 3 でパッケージを入れ、6 で試し、7 で timer を有効にします(4 と 5 は済んでいます)。設定が変わっていないことは `cmp /etc/server-agent/config.json /root/config.json.bak` で確かめます。
+5. ダッシュボードで、そのサーバーのエージェントの版が新しくなったことを確かめ、控えた設定と取ったファイルを消します。
+
 - `/etc/systemd/system/server-agent.service.d/` に drop-in を置いていれば、それはパッケージの unit にも効きます。
 - 既存のユーザーのホームは `/home/server-agent` のままです。`/` に揃えるなら `usermod -d / server-agent`(任意)。
 
