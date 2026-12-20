@@ -205,8 +205,9 @@ export function toInfo(
 	now: Date,
 ): AgentReleaseInfo | null {
 	if (!row) return null;
+	// 一度も成功していないときは、画面が「まだ取れていない」と理由を出すので、stale にしない。
 	const stale =
-		row.okAt === null || now.getTime() - Date.parse(row.okAt) > STALE_MS;
+		row.okAt !== null && now.getTime() - Date.parse(row.okAt) > STALE_MS;
 	return {
 		version: row.version,
 		url: row.version === null ? null : releasePageUrl(row.version),
