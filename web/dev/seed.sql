@@ -1,6 +1,8 @@
 -- 手元の開発用の架空のデータ。pnpm dev:seed で、ローカルの D1 に入れる。
 -- 時刻は入れた瞬間からの相対で決める(Online、Stale、未受信がそろうように)。
 DELETE FROM metrics;
+DELETE FROM image_checks;
+DELETE FROM manifest_platforms;
 DELETE FROM snapshots;
 DELETE FROM servers;
 
@@ -72,3 +74,8 @@ INSERT INTO image_checks (ref, arch, head_digest, head_at, platform_digest, plat
   ('lscr.io/linuxserver/jellyfin:latest', 'amd64', 'sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 hours'), NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-20 minutes'), 'rate_limited', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
 INSERT INTO manifest_platforms (repo, digest, arch, status, platform_digest, fetched_at, seen_at) VALUES
   ('ghcr.io/example/app', 'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'amd64', 'ok', 'sha256:4444444444444444444444444444444444444444444444444444444444444444', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+
+-- エージェントの最新のリリース(Cron が書く表)。どのサーバーも 0.1.0 なので「→ 0.1.1」が出る。
+DELETE FROM agent_release;
+INSERT INTO agent_release (id, version, published_at, ok_at, checked_at, error) VALUES
+  (1, '0.1.1', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 days'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-3 hours'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-3 hours'), NULL);

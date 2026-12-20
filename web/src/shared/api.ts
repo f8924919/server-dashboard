@@ -92,6 +92,8 @@ export type SnapshotSummary = {
 	/** サーバーの時計。表示だけに使う。 */
 	collected_at: string;
 	agent_version: string;
+	/** agent_version より新しいリリースがあれば、その版。判定できなければ null。 */
+	agent_update: string | null;
 	hostname: string;
 	os: string;
 	kernel: string;
@@ -116,15 +118,33 @@ export type ServerSummary = {
 	snapshot: SnapshotSummary | null;
 };
 
+/** GitHub Releases の、エージェントの最新の版の確認。 */
+export type AgentReleaseInfo = {
+	/** 最新の x.y.z。リリースが無ければ null。 */
+	version: string | null;
+	/** その Release のページ。version が null なら null。 */
+	url: string | null;
+	/** 最後に成功した時刻。一度も成功していなければ null。 */
+	ok_at: string | null;
+	checked_at: string;
+	/** 最後の確認の失敗の区分。成功したら null。 */
+	error: string | null;
+	/** 失敗している、または 24 時間成功していない。 */
+	stale: boolean;
+};
+
 export type ServerListResponse = {
 	now: string;
 	stale_after_sec: number;
+	/** 一度も確かめていなければ null。 */
+	agent_release: AgentReleaseInfo | null;
 	servers: ServerSummary[];
 };
 
 export type ServerDetailResponse = {
 	now: string;
 	stale_after_sec: number;
+	agent_release: AgentReleaseInfo | null;
 	server: ServerSummary & {
 		snapshot:
 			| (Omit<SnapshotSummary, "packages" | "containers"> & {

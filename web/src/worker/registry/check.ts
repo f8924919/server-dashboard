@@ -23,7 +23,7 @@ import {
 import { checkKey, manifestKey } from "./judge";
 import { parseRef, type Registry, sameRepoDigests } from "./ref";
 
-/** 1 回の Cron の外への要求の上限。Workers の無料プランの上限(50)に収める。 */
+/** 1 回の Cron のレジストリへの要求の上限。同じ Cron の GitHub の 1 回(hourly.ts)と合わせて、Workers の無料プランの上限(50)に収める。 */
 export const REQUEST_BUDGET = 40;
 /** 確かめ直すまでの間隔。毎時の Cron で毎回選ばれるよう、1 時間より短くする。 */
 export const RECHECK_MS = 50 * 60 * 1000;

@@ -1,0 +1,253 @@
+import { eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/d1";
+import { z } from "zod";
+import type { AgentReleaseInfo } from "../shared/api";
+import {
+	type AgentRelease,
+	type AgentReleaseError,
+	agentRelease,
+} from "./db/schema";
+import type { Fetcher } from "./registry/client";
+
+/** エージェントを出しているリポジトリ(パブリック)。フォークで動かしても、ここのリリースと比べる。 */
+export const AGENT_REPO = "f8924919/server-dashboard";
+export const RELEASES_URL = `https://api.github.com/repos/${AGENT_REPO}/releases?per_page=10`;
+/** 成功してから取り直すまでの間隔。失敗の後は次の Cron(1 時間後)で取り直す。 */
+export const RECHECK_MS = 6 * 60 * 60 * 1000;
+/** この時間より長く成功していなければ、画面に「確認できていない」と出す。 */
+export const STALE_MS = 24 * 60 * 60 * 1000;
+/** 応答の本文の上限。1 件で十数 KB なので、10 件には十分。 */
+export const MAX_BODY_BYTES = 1024 * 1024;
+const LOG_BODY_CHARS = 200;
+const ROW_ID = 1;
+
+export type Version = readonly [number, number, number];
+
+/** 先頭 0 の無い x.y.z だけを版として読む。それ以外(dev、v0.1.0、01.0.0 など)は null。 */
+export function parseVersion(s: string): Version | null {
+	const m = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(s);
+	if (!m) return null;
+	const v = [Number(m[1]), Number(m[2]), Number(m[3])] as const;
+	return v.every(Number.isSafeInteger) ? v : null;
+}
+
+export function compareVersions(a: Version, b: Version): number {
+	return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+}
+
+/** サーバーの版より新しいリリースがあれば、その版。判定できなければ null。 */
+export function agentUpdate(
+	current: string,
+	latest: string | null,
+): string | null {
+	if (latest === null) return null;
+	const c = parseVersion(current);
+	const l = parseVersion(latest);
+	if (!c || !l) return null;
+	return compareVersions(l, c) > 0 ? latest : null;
+}
+
+export function releasePageUrl(version: string): string {
+	return `https://github.com/${AGENT_REPO}/releases/tag/agent/v${version}`;
+}
+
+const TAG = /^agent\/v(.+)$/;
+
+const releaseSchema = z.object({
+	tag_name: z.string(),
+	draft: z.boolean(),
+	prerelease: z.boolean(),
+	published_at: z.string().nullable(),
+});
+
+/** Release の一覧から、draft と prerelease を除いた agent/vX.Y.Z の最大の版。合わない要素は読み飛ばす。 */
+export function pickLatest(
+	list: unknown[],
+): { version: string; publishedAt: string | null } | null {
+	let best: { v: Version; version: string; publishedAt: string | null } | null =
+		null;
+	for (const item of list) {
+		const r = releaseSchema.safeParse(item);
+		if (!r.success || r.data.draft || r.data.prerelease) continue;
+		const version = TAG.exec(r.data.tag_name)?.[1];
+		const v = version === undefined ? null : parseVersion(version);
+		if (version === undefined || !v) continue;
+		if (!best || compareVersions(v, best.v) > 0) {
+			best = { v, version, publishedAt: r.data.published_at };
+		}
+	}
+	return best && { version: best.version, publishedAt: best.publishedAt };
+}
+
+class FetchError extends Error {
+	constructor(
+		readonly kind: AgentReleaseError,
+		message: string,
+	) {
+		super(message);
+	}
+}
+
+async function readLimited(res: Response): Promise<string> {
+	if (!res.body) return "";
+	const reader = res.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		total += value.byteLength;
+		if (total > MAX_BODY_BYTES) {
+			await reader.cancel();
+			throw new FetchError(
+				"too_large",
+				`応答が ${MAX_BODY_BYTES} バイトを超える`,
+			);
+		}
+		chunks.push(value);
+	}
+	const all = new Uint8Array(total);
+	let off = 0;
+	for (const c of chunks) {
+		all.set(c, off);
+		off += c.byteLength;
+	}
+	return new TextDecoder().decode(all);
+}
+
+async function logFailure(res: Response): Promise<void> {
+	let body = "";
+	try {
+		body = (await readLimited(res)).slice(0, LOG_BODY_CHARS);
+	} catch {
+		// 読めない本文は省く
+	}
+	console.warn("GitHub の Release の一覧を取れなかった", {
+		status: res.status,
+		body: body.replace(/\p{Cc}+/gu, " "),
+		ratelimit_remaining: res.headers.get("x-ratelimit-remaining"),
+		ratelimit_reset: res.headers.get("x-ratelimit-reset"),
+		retry_after: res.headers.get("retry-after"),
+	});
+}
+
+async function fetchLatest(
+	fetcher: Fetcher,
+): Promise<{ version: string; publishedAt: string | null } | null> {
+	let res: Response;
+	try {
+		res = await fetcher(
+			new Request(RELEASES_URL, {
+				headers: {
+					accept: "application/vnd.github+json",
+					"x-github-api-version": "2022-11-28",
+					"user-agent": "server-dashboard",
+				},
+				redirect: "manual",
+			}),
+		);
+	} catch (e) {
+		throw new FetchError("network", String(e));
+	}
+	if (res.status >= 300 && res.status < 400) {
+		await res.body?.cancel();
+		throw new FetchError("redirect", `HTTP ${res.status}`);
+	}
+	if (res.status !== 200) {
+		await logFailure(res);
+		const limited =
+			res.status === 429 ||
+			(res.status === 403 && res.headers.get("x-ratelimit-remaining") === "0");
+		throw new FetchError(
+			limited ? "rate_limited" : "http",
+			`HTTP ${res.status}`,
+		);
+	}
+	const text = await readLimited(res);
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(text);
+	} catch {
+		throw new FetchError("invalid", "JSON として読めない");
+	}
+	if (!Array.isArray(parsed)) throw new FetchError("invalid", "配列でない");
+	return pickLatest(parsed);
+}
+
+export async function loadAgentRelease(
+	d1: D1Database,
+): Promise<AgentRelease | null> {
+	const [row] = await drizzle(d1)
+		.select()
+		.from(agentRelease)
+		.where(eq(agentRelease.id, ROW_ID))
+		.limit(1);
+	return row ?? null;
+}
+
+/** API で返す形。一度も確かめていなければ null。 */
+export function toInfo(
+	row: AgentRelease | null,
+	now: Date,
+): AgentReleaseInfo | null {
+	if (!row) return null;
+	const stale =
+		row.error !== null ||
+		row.okAt === null ||
+		now.getTime() - Date.parse(row.okAt) > STALE_MS;
+	return {
+		version: row.version,
+		url: row.version === null ? null : releasePageUrl(row.version),
+		ok_at: row.okAt,
+		checked_at: row.checkedAt,
+		error: row.error,
+		stale,
+	};
+}
+
+/**
+ * 最後の成功から RECHECK_MS たっていれば、Release の一覧を 1 回だけ取る。
+ * 失敗しても前の版を残し、ok_at を変えない(次の Cron で取り直す)。
+ */
+export async function checkAgentRelease(
+	d1: D1Database,
+	fetcher: Fetcher,
+	now: Date,
+): Promise<{
+	requested: boolean;
+	version: string | null;
+	error: AgentReleaseError | null;
+}> {
+	const prev = await loadAgentRelease(d1);
+	if (prev?.okAt && now.getTime() - Date.parse(prev.okAt) < RECHECK_MS) {
+		return { requested: false, version: prev.version, error: null };
+	}
+	const at = now.toISOString();
+	const db = drizzle(d1);
+	let latest: Awaited<ReturnType<typeof fetchLatest>>;
+	try {
+		latest = await fetchLatest(fetcher);
+	} catch (e) {
+		if (!(e instanceof FetchError)) throw e;
+		await db
+			.insert(agentRelease)
+			.values({ id: ROW_ID, checkedAt: at, error: e.kind })
+			.onConflictDoUpdate({
+				target: agentRelease.id,
+				set: { checkedAt: at, error: e.kind },
+			});
+		return { requested: true, version: prev?.version ?? null, error: e.kind };
+	}
+	const values = {
+		version: latest?.version ?? null,
+		publishedAt: latest?.publishedAt ?? null,
+		okAt: at,
+		checkedAt: at,
+		error: null,
+	};
+	await db
+		.insert(agentRelease)
+		.values({ id: ROW_ID, ...values })
+		.onConflictDoUpdate({ target: agentRelease.id, set: values });
+	return { requested: true, version: values.version, error: null };
+}
