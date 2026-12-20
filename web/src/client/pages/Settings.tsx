@@ -107,6 +107,7 @@ function ServerRow({ server: s }: { server: SettingsServer }) {
 		setName(s.display_name);
 		setClientId(s.access_client_id);
 		m.reset();
+		del.reset();
 		setEditing(true);
 	};
 
@@ -138,8 +139,31 @@ function ServerRow({ server: s }: { server: SettingsServer }) {
 			)
 		)
 			return;
+		del.reset();
 		m.mutate({ enabled: !s.enabled });
 	};
+
+	const del = useMutation({
+		mutationFn: () =>
+			sendJson<{ deleted: true }>(
+				"DELETE",
+				`/api/settings/servers/${encodeURIComponent(s.id)}`,
+				{},
+			),
+		onSettled: refresh,
+	});
+	const remove = () => {
+		if (
+			!window.confirm(
+				`「${s.display_name}」を削除します。最後に受け取った値と推移も消え、戻せません。同じ Client ID は登録し直せます。`,
+			)
+		)
+			return;
+		m.reset();
+		del.mutate();
+	};
+	const busy = m.isPending || del.isPending;
+	const error = m.error ?? del.error;
 
 	const formId = `edit-${s.id}`;
 	return (
@@ -197,17 +221,22 @@ function ServerRow({ server: s }: { server: SettingsServer }) {
 					</form>
 				) : (
 					<>
-						<button type="button" onClick={startEdit} disabled={m.isPending}>
+						<button type="button" onClick={startEdit} disabled={busy}>
 							編集
 						</button>
-						<button type="button" onClick={toggle} disabled={m.isPending}>
+						<button type="button" onClick={toggle} disabled={busy}>
 							{s.enabled ? "無効にする" : "有効に戻す"}
 						</button>
+						{!s.enabled && (
+							<button type="button" onClick={remove} disabled={busy}>
+								削除
+							</button>
+						)}
 					</>
 				)}
-				{m.isError && (
+				{error && (
 					<p className="form-error" role="alert">
-						{m.error.message}
+						{error.message}
 					</p>
 				)}
 			</td>

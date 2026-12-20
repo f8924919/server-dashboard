@@ -178,6 +178,7 @@ export const AUDIT_ACTIONS = [
 	"server.update",
 	"server.disable",
 	"server.enable",
+	"server.delete",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 

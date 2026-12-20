@@ -158,6 +158,51 @@ export async function applyServerChange(
 	return result?.meta.changes ?? 0;
 }
 
+export const deleteInput = z.strictObject({});
+
+/**
+ * 無効のサーバーを、snapshot と metrics ごと消し、記録を足す。1 つの batch(トランザクション)で行う。
+ * どの文も「その id の行が、読んだ値(before)のまま無効で残っている」ことを条件にする。
+ * 外部キーのため子の行を先に消す。戻り値は、消した servers の行の数(0 なら同時の変更)。
+ */
+export async function applyServerDelete(
+	d1: D1Database,
+	id: string,
+	before: Omit<ServerValues, "enabled">,
+	actor: string,
+	now: Date,
+): Promise<number> {
+	const still =
+		"SELECT 1 FROM servers WHERE id = ? AND enabled = 0 AND display_name = ? AND access_client_id = ?";
+	const key = [id, before.display_name, before.access_client_id] as const;
+	const detail = JSON.stringify({
+		before: { ...before, enabled: false },
+		after: null,
+	});
+	const results = await d1.batch([
+		d1
+			.prepare(`DELETE FROM metrics WHERE server_id = ? AND EXISTS (${still})`)
+			.bind(id, ...key),
+		d1
+			.prepare(
+				`DELETE FROM snapshots WHERE server_id = ? AND EXISTS (${still})`,
+			)
+			.bind(id, ...key),
+		d1
+			.prepare(
+				"DELETE FROM servers WHERE id = ? AND enabled = 0 AND display_name = ? AND access_client_id = ?",
+			)
+			.bind(...key),
+		// changes() は直前の文(servers の DELETE)が消した行の数。
+		d1
+			.prepare(
+				"INSERT INTO audit_log (at, actor, action, target_id, detail) SELECT ?, ?, 'server.delete', ?, ? WHERE changes() = 1",
+			)
+			.bind(now.toISOString(), actor, id, detail),
+	]);
+	return results[2]?.meta.changes ?? 0;
+}
+
 const isUniqueClientId = (e: unknown) =>
 	e instanceof Error &&
 	e.message.includes("UNIQUE constraint failed: servers.access_client_id");
@@ -287,6 +332,27 @@ export function settingsRoutes() {
 		}
 		if (changed === 0) return c.json({ error: "changed" }, 409);
 		return c.json(await findServer(c.env.DB, id));
+	});
+
+	r.delete("/servers/:id", async (c) => {
+		const id = c.req.param("id");
+		const parsed = deleteInput.safeParse(await readJson(c.req.raw));
+		if (!parsed.success) return c.json(invalid(parsed.error), 400);
+		const current = await findServer(c.env.DB, id);
+		if (!current) return c.json({ error: "not_found" }, 404);
+		const deleted = await applyServerDelete(
+			c.env.DB,
+			id,
+			{
+				display_name: current.display_name,
+				access_client_id: current.access_client_id,
+			},
+			principalEmail(c.get("principal")),
+			new Date(),
+		);
+		// 有効なサーバー(先に無効化する)と、読んだ後に変わったサーバーは消さず、同じ理由を返す。
+		if (deleted === 0) return c.json({ error: "changed" }, 409);
+		return c.json({ deleted: true });
 	});
 
 	return r;
