@@ -13,10 +13,17 @@ export async function runHourly(
 	now: Date,
 	budget = REQUEST_BUDGET,
 	credentials: Partial<Record<Registry, Credentials>> = {},
+	jobs: { images: typeof runImageChecks; release: typeof checkAgentRelease } = {
+		images: runImageChecks,
+		release: checkAgentRelease,
+	},
 ): Promise<void> {
+	// 片方が同期的に投げても、もう片方を動かす(async 関数の外で投げる実装に備える)。
 	const [images, release] = await Promise.allSettled([
-		runImageChecks(d1, fetcher, now, budget, credentials),
-		checkAgentRelease(d1, fetcher, now),
+		Promise.resolve().then(() =>
+			jobs.images(d1, fetcher, now, budget, credentials),
+		),
+		Promise.resolve().then(() => jobs.release(d1, fetcher, now)),
 	]);
 	if (images.status === "fulfilled") {
 		const r = images.value;

@@ -229,6 +229,33 @@ describe("checkAgentRelease", () => {
 			() => Promise.reject(new TypeError("network down")),
 			"network",
 		],
+		[
+			"403(二次の回数制限、retry-after)",
+			() =>
+				new Response("secondary rate limit", {
+					status: 403,
+					headers: { "retry-after": "60", "x-ratelimit-remaining": "42" },
+				}),
+			"rate_limited",
+		],
+		[
+			"本文の途中で切れる",
+			() =>
+				new Response(
+					new ReadableStream({
+						start(c) {
+							c.enqueue(new TextEncoder().encode("[{"));
+							c.error(new TypeError("connection reset"));
+						},
+					}),
+				),
+			"network",
+		],
+		[
+			"どの要素も Release の形に合わない",
+			() => json([{ name: "x" }, { tag: "agent/v9.9.9" }]),
+			"invalid",
+		],
 		["JSON でない", () => new Response("<html>"), "invalid"],
 		["配列でない", () => json({ message: "x" }), "invalid"],
 		[
@@ -317,14 +344,17 @@ describe("toInfo", () => {
 		});
 	});
 
-	it("24 時間成功していないか、失敗していれば stale", () => {
+	it("24 時間成功していなければ stale(1 回の失敗では stale にしない)", () => {
 		expect(
 			toInfo({ ...base, okAt: "2026-12-19T12:00:00.000Z" }, now)?.stale,
 		).toBe(false);
 		expect(
 			toInfo({ ...base, okAt: "2026-12-19T11:59:59.999Z" }, now)?.stale,
 		).toBe(true);
-		expect(toInfo({ ...base, error: "rate_limited" }, now)?.stale).toBe(true);
+		expect(toInfo({ ...base, error: "rate_limited" }, now)).toMatchObject({
+			stale: false,
+			error: "rate_limited",
+		});
 		expect(toInfo({ ...base, okAt: null, version: null }, now)).toMatchObject({
 			stale: true,
 			url: null,
@@ -396,6 +426,53 @@ describe("runHourly", () => {
 			"SELECT checked_at FROM image_checks",
 		).all<{ checked_at: string | null }>();
 		expect(checked2.results[0]?.checked_at).toBe(later.toISOString());
+	});
+});
+
+describe("runHourly の片方が失敗したとき", () => {
+	const now = new Date("2026-12-20T12:41:00.000Z");
+	const fetcher: Fetcher = async () => new Response("", { status: 500 });
+
+	it("Release の確認が失敗しても、レジストリの確認を動かし、例外を外に出さない", async () => {
+		let imagesRan = false;
+		await runHourly(
+			env.DB,
+			fetcher,
+			now,
+			40,
+			{},
+			{
+				images: async () => {
+					imagesRan = true;
+					return { checked: 0, due: 0, used: 0 };
+				},
+				release: async () => {
+					throw new Error("D1 down");
+				},
+			},
+		);
+		expect(imagesRan).toBe(true);
+	});
+
+	it("レジストリの確認が失敗しても、Release を確かめる(同期的に投げても)", async () => {
+		let releaseRan = false;
+		await runHourly(
+			env.DB,
+			fetcher,
+			now,
+			40,
+			{},
+			{
+				images: () => {
+					throw new Error("boom");
+				},
+				release: async () => {
+					releaseRan = true;
+					return { requested: false, version: null, error: null };
+				},
+			},
+		);
+		expect(releaseRan).toBe(true);
 	});
 });
 

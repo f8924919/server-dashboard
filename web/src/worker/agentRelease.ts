@@ -94,7 +94,13 @@ async function readLimited(res: Response): Promise<string> {
 	const chunks: Uint8Array[] = [];
 	let total = 0;
 	for (;;) {
-		const { done, value } = await reader.read();
+		let chunk: ReadableStreamReadResult<Uint8Array>;
+		try {
+			chunk = await reader.read();
+		} catch (e) {
+			throw new FetchError("network", `本文の途中で切れた: ${String(e)}`);
+		}
+		const { done, value } = chunk;
 		if (done) break;
 		total += value.byteLength;
 		if (total > MAX_BODY_BYTES) {
@@ -157,7 +163,9 @@ async function fetchLatest(
 		await logFailure(res);
 		const limited =
 			res.status === 429 ||
-			(res.status === 403 && res.headers.get("x-ratelimit-remaining") === "0");
+			(res.status === 403 &&
+				(res.headers.get("x-ratelimit-remaining") === "0" ||
+					res.headers.has("retry-after")));
 		throw new FetchError(
 			limited ? "rate_limited" : "http",
 			`HTTP ${res.status}`,
@@ -171,6 +179,12 @@ async function fetchLatest(
 		throw new FetchError("invalid", "JSON として読めない");
 	}
 	if (!Array.isArray(parsed)) throw new FetchError("invalid", "配列でない");
+	if (
+		parsed.length > 0 &&
+		!parsed.some((x) => releaseSchema.safeParse(x).success)
+	) {
+		throw new FetchError("invalid", "どの要素も Release の形に合わない");
+	}
 	return pickLatest(parsed);
 }
 
@@ -192,9 +206,7 @@ export function toInfo(
 ): AgentReleaseInfo | null {
 	if (!row) return null;
 	const stale =
-		row.error !== null ||
-		row.okAt === null ||
-		now.getTime() - Date.parse(row.okAt) > STALE_MS;
+		row.okAt === null || now.getTime() - Date.parse(row.okAt) > STALE_MS;
 	return {
 		version: row.version,
 		url: row.version === null ? null : releasePageUrl(row.version),
@@ -229,6 +241,9 @@ export async function checkAgentRelease(
 		latest = await fetchLatest(fetcher);
 	} catch (e) {
 		if (!(e instanceof FetchError)) throw e;
+		console.warn(
+			`agent release: ${e.kind}: ${e.message.replace(/\p{Cc}+/gu, " ")}`,
+		);
 		await db
 			.insert(agentRelease)
 			.values({ id: ROW_ID, checkedAt: at, error: e.kind })
