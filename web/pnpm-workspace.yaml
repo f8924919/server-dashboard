@@ -1,3 +1,7 @@
 onlyBuiltDependencies:
   - esbuild
   - workerd
+# drizzle-kit の下の @esbuild-kit/core-utils が古い esbuild(0.18)を引く。
+# 脆弱性(GHSA-67mh-4wv8-2f99、0.24.2 以下)の無い版にそろえる。
+overrides:
+  "@esbuild-kit/core-utils>esbuild": ^0.25.0
