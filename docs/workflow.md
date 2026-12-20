@@ -41,7 +41,7 @@ PR と `main` への push で動かす。
   5. `wrangler deploy --secrets-file`(Worker の Secret を毎回 Environment の Secret から渡す。初回は Worker が無く、この形でしか渡せない)
 - ホスト名(Custom Domain)は Cloudflare のダッシュボードで Worker に付け、`wrangler.jsonc` には書かない。設定に経路が無ければ、`wrangler deploy` はダッシュボードで付けた経路を変えない(wrangler 4.175.0 のコードで確かめた)。ホスト名をリポジトリとデプロイのログに出さないため。
 - マイグレーションは、追加の変更(表や列を足す)を基本にする。消す・型を変える変更は、2 回のリリースに分ける(先にコードを新しい形に対応させ、後で古いものを消す)。
-- 戻すとき: コードは `wrangler rollback`、データは D1 の Time Travel。マイグレーションを含むデプロイの前に、Time Travel で戻せる時刻を控える。
+- 戻すとき: コードは `wrangler rollback`、データは D1 の Time Travel。マイグレーションを含むデプロイの前に、Time Travel で戻せる時刻を控える。Time Travel はデータベース全体を戻すので、設定で消したサーバーを戻すと、その時刻より後のほかのサーバーの推移、設定の変更、記録も消える(削除の直後に戻すのが最も影響が小さい)。
 - Cloudflare の API Token は、その Worker と D1 に必要な権限だけにする(`docs/deploy.md`)。
 
 ## エージェントのリリース

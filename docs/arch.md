@@ -65,13 +65,13 @@ docs/
 | (`snapshots` の列) | コンテナの一覧。パッケージと同じく、最後に集められた一覧を JSON で 1 列に置き、状態と、集めた受信の時刻を別の列に置く |
 | `image_checks` | (参照, arch)ごとの、タグの digest、その arch の manifest の digest、確認の時刻と失敗の区分、最後に使われた時刻 |
 | `manifest_platforms` | (リポジトリ, digest, arch)ごとの、その arch の manifest の digest。digest で取った中身は変わらないので使い回す |
-| `audit_log` | 設定の変更(将来は操作)の記録。時刻、利用者の email、操作(`server.create`、`server.update`、`server.disable`、`server.enable`)、対象のサーバーの id、変わった項目の前後(JSON)。消さない。変更と同じ D1 の batch(1 つのトランザクション)で書く |
+| `audit_log` | 設定の変更(将来は操作)の記録。時刻、利用者の email、操作(`server.create`、`server.update`、`server.disable`、`server.enable`、`server.delete`)、対象のサーバーの id、変わった項目の前後(JSON)。消さない。変更と同じ D1 の batch(1 つのトランザクション)で書く |
 
 ## 認証
 
 - 画面と API: Access のアプリでホスト名全体を保護する。Worker は、静的ファイルも含むすべての要求で `Cf-Access-Jwt-Assertion` を検証する(RS256 の署名、`aud`、発行元 `https://<チームのドメイン>`、期限)。検証できなければ `401`。そのため `run_worker_first: true` にしている。
 - 主体: JWT に `email` があれば利用者、無く `common_name` があればサーバー(Service Token の Client ID)。利用者向けの API はサーバーを `403`、`/api/ingest` は利用者を `403` にする。役割の判定は `roleOf` の 1 か所で、Secret `OPERATOR_EMAILS` にある email(大文字小文字と前後の空白を無視)なら `operator`、ほかは `viewer`。設定の API は `operator` だけを通す。
-- 設定の書き込み(`/api/settings/*` の POST、PATCH)は、偽の要求の対策として、`Origin` が自分の origin と一致し、`Content-Type` が `application/json` で、`Sec-Fetch-Site` があれば `same-origin` の要求だけを受け付ける。Access は Cookie で通すので、別のサイトのページからの要求にも JWT が付くため。`/api/ingest` には掛けない(エージェントは `Origin` を送らない)。
+- 設定の書き込み(`/api/settings/*` の POST、PATCH、DELETE)は、偽の要求の対策として、`Origin` が自分の origin と一致し、`Content-Type` が `application/json` で、`Sec-Fetch-Site` があれば `same-origin` の要求だけを受け付ける。Access は Cookie で通すので、別のサイトのページからの要求にも JWT が付くため。`/api/ingest` には掛けない(エージェントは `Origin` を送らない)。
 - 変更は、読んだ値と一致する行だけを書き換える。間に別の変更が入っていれば `409` にし、記録も書かない。
 - Access の構成: ホスト名全体を 1 つの self-hosted のアプリで守り、ポリシーを 2 つ置く。所有者のメールを許可する Allow と、サーバーの Service Token を許可する Service Auth。AUD は 1 つ。Service Token でも画面の静的ファイルは取れるが、API は Worker が主体の種類で分ける(利用者向けの API はサーバーを `403`、`/api/ingest` は利用者を `403`)。
 - 取り込み: サーバーごとに Service Token を作る。Worker は、JWT の `common_name` で `servers` の有効な行を引き、記録先はその行だけで決める。Service Token で通った要求の JWT では、`common_name` が Client ID で、`email` は無く `sub` が空(Cloudflare の文書の application token の例)。本番の初回のデプロイで、末尾の `.access` まで含めた Client ID が `common_name` に入ることを確かめた(`.access` を付けずに登録すると `403` になった)。未登録か無効の Client ID からの取り込みは、Client ID をログに残して `403`。
