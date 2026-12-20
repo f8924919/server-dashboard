@@ -175,3 +175,4 @@ echo '{"container_runtime":"none","package_manager":"none"}' > /tmp/agent.json &
 - コンテナの収集は 30 秒で打ち切り、失敗したら `containers` を `null`(取得失敗)として、理由を `errors` に書いて送ります。画面では前回の一覧を薄く出します。
 - NFS、CIFS、FUSE などのネットワークのファイルシステムは、容量を読みません(相手が止まったときに固まらないため)。
 - 再起動が必要かは、Ubuntu では `/var/run/reboot-required`、dnf の系統では `needs-restarting -r`(無ければ `dnf needs-restarting -r`)を、`LC_ALL=C` で実行して判定します。判定できなければ「不明」(`null`)として送ります。
+- 失敗した systemd の unit は、`LC_ALL=C systemctl list-units --state=failed --all --output=json` で読みます(system bus を通るので、専用ユーザーのままで読めます)。10 秒で打ち切り、失敗したら `systemd` を `null` として理由を `errors` に書きます。`--output=json` は systemd 246 から使えるので、それより古い systemd(例: Ubuntu 20.04、EL8)では毎回「取得失敗」になります。systemd で動いていないサーバーでは送りません。
