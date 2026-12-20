@@ -19,6 +19,11 @@ const (
 	// MaxContainerItems と MaxRepoDigests は、containers.items と、その repo_digests の上限。
 	MaxContainerItems = 500
 	MaxRepoDigests    = 16
+	// MaxFailedUnits は systemd.failed の上限。MaxUnit と MaxUnitDescription はその文字列の上限。
+	MaxFailedUnits     = 100
+	MaxUnit            = 256
+	MaxUnitLoad        = 32
+	MaxUnitDescription = 256
 	// MaxTimestamp は、時刻の文字列の上限。
 	MaxTimestamp = 64
 
@@ -174,6 +179,11 @@ func Sanitize(p *Payload) {
 				note("limits", "containers[%d].started_at が時刻でないので null にした", i)
 				c.StartedAt = nil
 			}
+			if c.Health != nil && !validHealth(*c.Health) {
+				note("limits", "containers[%d].health が知らない値なので null にした", i)
+				c.Health = nil
+			}
+			c.RestartCount = clampUint(c.RestartCount)
 			if c.RepoDigests == nil {
 				c.RepoDigests = []string{}
 			}
@@ -187,10 +197,30 @@ func Sanitize(p *Payload) {
 		}
 	}
 
+	sd := p.Systemd.Value
+	if !p.Systemd.Present {
+		sd = nil
+	}
+	if sd != nil {
+		if sd.Failed == nil {
+			sd.Failed = []FailedUnit{}
+		}
+		if n := len(sd.Failed); n > MaxFailedUnits {
+			sd.Failed = sd.Failed[:MaxFailedUnits]
+			note("systemd", "失敗した unit が %d 個あったので、先頭の %d 個だけを送る", n, MaxFailedUnits)
+		}
+		for i := range sd.Failed {
+			u := &sd.Failed[i]
+			str(fmt.Sprintf("systemd.failed[%d].unit", i), &u.Unit, MaxUnit)
+			str(fmt.Sprintf("systemd.failed[%d].load", i), &u.Load, MaxUnitLoad)
+			str(fmt.Sprintf("systemd.failed[%d].description", i), &u.Description, MaxUnitDescription)
+		}
+	}
+
 	// 本文全体が上限を超えるなら、一覧を減らす。packages と containers の有無とは無関係に、
 	// セキュリティの更新と稼働中のコンテナを最後まで残す順で減らす(docs/spec/ingest-api.md)。
 	if size := bodySize(p); size > targetBodyBytes {
-		fitBody(p, pk, ct, size, note)
+		fitBody(p, pk, ct, sd, size, note)
 	}
 
 	all := append(p.Errors, notes...)
@@ -252,9 +282,10 @@ func sortRunningFirst(cs []Container) {
 //  3. upgradable のセキュリティが不明のもの
 //  4. 稼働中のコンテナ
 //  5. upgradable のセキュリティのもの
+//  6. systemd の失敗した unit
 //
 // 各段では、収まる最大の件数を二分探索で探す。収まらなければその区分を空にして次の段へ進む。
-func fitBody(p *Payload, pk *Packages, ct *Containers, size int, note func(source, format string, args ...any)) {
+func fitBody(p *Payload, pk *Packages, ct *Containers, sd *Systemd, size int, note func(source, format string, args ...any)) {
 	var ups []PackageUpdate
 	var secN, unkN int
 	if pk != nil {
@@ -301,6 +332,11 @@ func fitBody(p *Payload, pk *Packages, ct *Containers, size int, note func(sourc
 	if pk != nil {
 		stages = append(stages, stage{setUps, 0, secN})
 	}
+	var units []FailedUnit
+	if sd != nil {
+		units = sd.Failed
+		stages = append(stages, stage{func(n int) { sd.Failed = units[:n] }, 0, len(units)})
+	}
 	for _, st := range stages {
 		if bodySize(p) <= targetBodyBytes {
 			break
@@ -323,6 +359,18 @@ func fitBody(p *Payload, pk *Packages, ct *Containers, size int, note func(sourc
 	if ct != nil && len(ct.Items) < len(cs) {
 		note("containers", "本文が %d バイトになるので、コンテナ %d 個のうち、稼働中を先に %d 個だけを送る", size, len(cs), len(ct.Items))
 	}
+	if sd != nil && len(sd.Failed) < len(units) {
+		note("systemd", "本文が %d バイトになるので、失敗した unit %d 個のうち、先頭の %d 個だけを送る", size, len(units), len(sd.Failed))
+	}
+}
+
+// validHealth は、Worker が受け付ける health の値かを見る。
+func validHealth(s string) bool {
+	switch s {
+	case "starting", "healthy", "unhealthy":
+		return true
+	}
+	return false
 }
 
 // Validate は、payload が Worker の制限に収まっているかを確かめる。テストと、送る前の最後の確認に使う。
@@ -444,6 +492,26 @@ func Validate(p *Payload) error {
 			for j, d := range it.RepoDigests {
 				strMax(fmt.Sprintf("containers[%d].repo_digests[%d]", i, j), d, MaxString)
 			}
+			if it.Health != nil && !validHealth(*it.Health) {
+				bad("containers[%d].health が未知: %q", i, *it.Health)
+			}
+			if it.RestartCount > MaxSafeInteger {
+				bad("containers[%d].restart_count が大きすぎる", i)
+			}
+		}
+	}
+	if p.Systemd.Present && p.Systemd.Value != nil {
+		sd := p.Systemd.Value
+		if sd.Failed == nil {
+			bad("systemd.failed が null")
+		}
+		if len(sd.Failed) > MaxFailedUnits {
+			bad("systemd.failed が %d 個を超える", MaxFailedUnits)
+		}
+		for i, u := range sd.Failed {
+			strMax(fmt.Sprintf("systemd.failed[%d].unit", i), u.Unit, MaxUnit)
+			strMax(fmt.Sprintf("systemd.failed[%d].load", i), u.Load, MaxUnitLoad)
+			strMax(fmt.Sprintf("systemd.failed[%d].description", i), u.Description, MaxUnitDescription)
 		}
 	}
 	if size := bodySize(p); size > MaxBodyBytes {

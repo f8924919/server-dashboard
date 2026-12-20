@@ -5,6 +5,8 @@ import {
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
+import oldFailures from "../../fixtures/ingest/v1/agent-0.1.0/failures.json";
+import oldFull from "../../fixtures/ingest/v1/agent-0.1.0/full.json";
 import containersEdge from "../../fixtures/ingest/v1/containers-edge.json";
 import failures from "../../fixtures/ingest/v1/failures.json";
 import full from "../../fixtures/ingest/v1/full.json";
@@ -65,6 +67,8 @@ describe("受け付ける(fixtures)", () => {
 		["host-only", hostOnly],
 		["full(知らない項目を含む)", full],
 		["failures(packages と containers が null)", failures],
+		["agent-0.1.0/full(health と systemd が無い)", oldFull],
+		["agent-0.1.0/failures", oldFailures],
 		["podman-unsupported", podman],
 		["runtime-none", runtimeNone],
 		[

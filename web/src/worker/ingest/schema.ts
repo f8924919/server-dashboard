@@ -9,7 +9,10 @@ export const LIMITS = {
 	upgradable: 2000,
 	containerItems: 500,
 	repoDigests: 16,
+	systemdFailed: 100,
 } as const;
+
+export const CONTAINER_HEALTH = ["starting", "healthy", "unhealthy"] as const;
 
 const str = (max: number) => z.string().max(max);
 const anyStr = str(512);
@@ -62,6 +65,9 @@ const container = z.object({
 	repo_digests: z.array(anyStr).max(LIMITS.repoDigests),
 	state: anyStr,
 	started_at: timestamp.nullable(),
+	// 0.1.1 で足した。古いエージェントは送らず、保存済みの行にも無い(読む側で null にそろえる)。
+	health: z.enum(CONTAINER_HEALTH).nullable().optional(),
+	restart_count: bytes.optional(),
 });
 
 export const containers = z.discriminatedUnion("runtime", [
@@ -82,6 +88,18 @@ export const containers = z.discriminatedUnion("runtime", [
 	}),
 ]);
 
+export const systemd = z.object({
+	failed: z
+		.array(
+			z.object({
+				unit: str(256),
+				load: str(32),
+				description: str(256),
+			}),
+		)
+		.max(LIMITS.systemdFailed),
+});
+
 const collectError = z.object({ source: str(32), message: str(512) });
 
 /** schema_version 1。知らない項目は捨てる(z.object の既定)。 */
@@ -94,6 +112,7 @@ export const ingestV1 = z.object({
 	// 省略 = 集めていない、null = 集めようとして失敗した(docs/spec/ingest-api.md)。
 	packages: packages.nullable().optional(),
 	containers: containers.nullable().optional(),
+	systemd: systemd.nullable().optional(),
 	errors: z.array(collectError).max(LIMITS.errors).optional(),
 });
 

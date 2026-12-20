@@ -141,6 +141,57 @@ func TestDockerCollects(t *testing.T) {
 	}
 }
 
+func TestDockerHealthAndRestartCount(t *testing.T) {
+	withHealth := func(id string, health any, restarts int) map[string]any {
+		m := inspect("/"+id, "busybox", "sha256:img2", "running", "2026-12-15T01:00:00Z", nil)
+		if health != nil {
+			m["State"].(map[string]any)["Health"] = map[string]any{"Status": health}
+		}
+		m["RestartCount"] = restarts
+		return m
+	}
+	cases := map[string]map[string]any{
+		"h1": withHealth("h1", "starting", 0),
+		"h2": withHealth("h2", "healthy", 0),
+		"h3": withHealth("h3", "unhealthy", 7),
+		"h4": withHealth("h4", "none", 0),
+		"h5": withHealth("h5", nil, 2),
+		"h6": withHealth("h6", "weird", 0),
+	}
+	var f fakeEngine
+	sock := f.serve(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/containers/json":
+			writeJSON(w, []map[string]any{{"Id": "h1"}, {"Id": "h2"}, {"Id": "h3"}, {"Id": "h4"}, {"Id": "h5"}, {"Id": "h6"}})
+		case strings.HasPrefix(r.URL.Path, "/containers/"):
+			writeJSON(w, cases[strings.Split(r.URL.Path, "/")[2]])
+		default:
+			writeJSON(w, map[string]any{"RepoDigests": nil})
+		}
+	})
+	c, err := Docker(context.Background(), sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []struct {
+		health   string // "" は null
+		restarts uint64
+	}{{"starting", 0}, {"healthy", 0}, {"unhealthy", 7}, {"", 0}, {"", 2}, {"", 0}}
+	for i, w := range want {
+		it := c.Items[i]
+		got := ""
+		if it.Health != nil {
+			got = *it.Health
+			if got == "" {
+				t.Errorf("%s: 空文字の health", it.Name)
+			}
+		}
+		if got != w.health || it.RestartCount != w.restarts {
+			t.Errorf("%s: health=%q restart=%d, want %q %d", it.Name, got, it.RestartCount, w.health, w.restarts)
+		}
+	}
+}
+
 func TestDockerHTTPError(t *testing.T) {
 	var f fakeEngine
 	sock := f.serve(t, func(w http.ResponseWriter, _ *http.Request) {

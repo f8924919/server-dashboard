@@ -61,6 +61,10 @@ export type ContainerItem = {
 	repo_digests: string[];
 	state: string;
 	started_at: string | null;
+	/** healthcheck の状態。healthcheck が無いか、古いエージェントなら null。 */
+	health: "starting" | "healthy" | "unhealthy" | null;
+	/** 再起動の方針で起動し直した回数。古いエージェントなら null。 */
+	restart_count: number | null;
 	update: ContainerUpdate;
 };
 
@@ -74,6 +78,8 @@ export type ContainersData = {
 	running: number;
 	/** 更新ありのコンテナの数。 */
 	updates: number;
+	/** health が unhealthy のコンテナの数。 */
+	unhealthy: number;
 };
 
 export type ContainersSummary = {
@@ -84,6 +90,29 @@ export type ContainersSummary = {
 export type ContainersDetail = {
 	state: PackagesState;
 	data: (ContainersData & { items: ContainerItem[] }) | null;
+};
+
+export type FailedUnit = {
+	unit: string;
+	/** LOAD の状態。not-found は unit のファイルが消えている。 */
+	load: string;
+	description: string;
+};
+
+export type SystemdData = {
+	/** この値を受け取った時刻。failed のときは前回の時刻。 */
+	received_at: string;
+	failed_count: number;
+};
+
+export type SystemdSummary = {
+	state: PackagesState;
+	data: SystemdData | null;
+};
+
+export type SystemdDetail = {
+	state: PackagesState;
+	data: (SystemdData & { failed: FailedUnit[] }) | null;
 };
 
 export type SnapshotSummary = {
@@ -109,6 +138,7 @@ export type SnapshotSummary = {
 	error_count: number;
 	packages: PackagesSummary;
 	containers: ContainersSummary;
+	systemd: SystemdSummary;
 };
 
 export type ServerSummary = {
@@ -147,11 +177,12 @@ export type ServerDetailResponse = {
 	agent_release: AgentReleaseInfo | null;
 	server: ServerSummary & {
 		snapshot:
-			| (Omit<SnapshotSummary, "packages" | "containers"> & {
+			| (Omit<SnapshotSummary, "packages" | "containers" | "systemd"> & {
 					disks: DiskUsage[];
 					errors: CollectError[];
 					packages: PackagesDetail;
 					containers: ContainersDetail;
+					systemd: SystemdDetail;
 			  })
 			| null;
 	};

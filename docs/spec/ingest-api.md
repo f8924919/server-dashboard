@@ -59,15 +59,22 @@ Content-Type: application/json
         "image_id": "sha256:...",
         "repo_digests": ["ghcr.io/example/app@sha256:..."],
         "state": "running",
-        "started_at": "2026-11-15T10:00:00Z"
+        "started_at": "2026-11-15T10:00:00Z",
+        "health": "healthy",
+        "restart_count": 0
       }
+    ]
+  },
+  "systemd": {
+    "failed": [
+      { "unit": "backup.service", "load": "loaded", "description": "Nightly backup" }
     ]
   }
 }
 ```
 
 - `host` と `resources` は必須。エージェントは、これらを集められなければ送らずに失敗で終わる(サーバーは Stale に見える)。
-- `packages`、`containers` は、**省略**と **`null`** を区別する。
+- `packages`、`containers`、`systemd` は、**省略**と **`null`** を区別する。
   - 省略: そのエージェントが集めない(古い版など)。Worker は、その回の受信を「未収集」として記録する。以前の受信で値があっても、それを最新として扱わない(古い値が今の状態に見えないように)。
   - `null`: 集めようとして失敗した。`errors` に理由を入れる(例: `[{"source": "docker", "message": "permission denied"}]`)。Worker は前回の値を消さず、「取得失敗」として扱う。
 - `errors` は省略できる。`{ "source", "message" }` の配列。エージェントが値を上限に収めるために切り詰めたときも、ここに書く。
@@ -83,10 +90,13 @@ Content-Type: application/json
   - dnf の取り方: `dnf -q -C check-update`(終了コード 100 = 更新あり、0 = 無し)。`-C` で、ネットワークから取り直さずシステムのキャッシュだけを読む(root でない利用者でも、systemd の制限の下で読めることを AlmaLinux 9 の実機で確かめた)。現在の版は `rpm -qa`、セキュリティは `dnf -q -C updateinfo list --security --available` に name.arch が挙がるか(アドバイザリより新しい版が出ていることがあるので、版では比べない)。updateinfo が失敗したら、一覧は送り、`security` を `null` にして `errors` に理由を書く。`security` は、apt では取得元が `-security` のリポジトリか、dnf では `dnf updateinfo` でセキュリティの更新に挙がっているかで決める。判定できなければ `null`。
 - `reboot_required` は、Ubuntu では `/var/run/reboot-required` の有無、dnf の系統では `needs-restarting -r` の結果。単体の `needs-restarting`(dnf-utils)が無ければ、dnf のプラグイン版 `dnf needs-restarting -r`(dnf-plugins-core)を使う。文言を英語に固定するため `LC_ALL=C` で実行する(日本語のロケールでは文言が日本語になる)。`needs-restarting` はエラーのときも終了コード 1 を返すので、終了コードと標準出力の文言(「Reboot is required」/「Reboot should not be necessary」)の両方が合うときだけ `true`/`false` にする。それ以外は `null`。
 - docker のコンテナは、Docker Engine API(既定の socket は `/var/run/docker.sock`、設定の `docker_socket` で変えられる)の GET だけで集める。一覧(`/containers/json?all=1`)、コンテナごとの inspect(`image` は `Config.Image`、`started_at` は `State.StartedAt`)、イメージごとの inspect(`repo_digests` は `RepoDigests`)。停止中のコンテナも含める。「稼働中」は `state` が `running` のものだけを指す(`restarting`、`paused` は含めない)。画面の「稼働 m」と、本文を減らす順で使う。コンテナの収集全体に 30 秒の締め切りを設け、超えたら `containers: null` にする。
+- `health` は、inspect の `State.Health.Status`(`starting`、`healthy`、`unhealthy`)。healthcheck が無い(`State.Health` が無い、または `none`)か、ほかの値なら `null`。`restart_count` は、inspect の最上位の `RestartCount`(0 以上の整数)。Docker が再起動の方針(restart policy)で起動し直した回数で、コンテナを作り直すか、手で起動し直すと 0 に戻る。Docker は unhealthy だけでは再起動しない。どちらも 0.1.1 で足した項目で、古いエージェントは送らない(Worker は省略を「不明」として扱う)。
 - `name` は先頭の `/` を除いた名前。`state` は Docker の状態(`running`、`exited` など)をそのまま送る。`started_at` は、一度も起動していなければ `null`。
 - `compose_project` と `compose_service` は、コンテナのラベル `com.docker.compose.project` と `com.docker.compose.service` から取る。Compose 以外のコンテナでは `null`。Compose のファイルの場所や環境変数は送らない。
 - 時刻は UTC の RFC 3339。大きさはバイト、時間は秒。
 - 知らない項目は無視する(エージェントが先に新しくなっても受け付けられるように)。
+- `systemd.failed` は、system の unit のうち、状態(ACTIVE)が `failed` のもの。`LC_ALL=C systemctl list-units --state=failed --all --output=json --no-pager` で取り、`active` が `failed` の要素だけを採る。`unit` は unit の名前、`load` は LOAD の状態(`loaded`、`not-found` など。`not-found` は unit のファイルが消えている)、`description` は説明(無ければ空文字列)。締め切りは 10 秒で、失敗や締め切りなら `systemd: null` と `errors`(`source` は `systemd`)。`/run/systemd/system` が無い(systemd で動いていない)なら `systemd` を省略する。0.1.1 で足した項目。
+  - timer で動く unit は、起動された `.service` が failed として出る(timer 自体は failed にならない)。`Restart=` で再起動を繰り返している unit は failed にならないので、出ない。ユーザーの unit(`systemctl --user`)は含めない。
 - `disks` は、ローカルのブロックデバイスのファイルシステムだけ。NFS などのネットワークのファイルシステムは含めない(相手が止まったときに固まらないため)。
 
 ## 検証(Worker)
@@ -103,14 +113,16 @@ Content-Type: application/json
 
 | 項目 | 制限 |
 |---|---|
-| 文字列 | `agent_version` 64、`hostname` 253、`os`・`kernel` 256、`arch` 32、`mount` 1024、`errors[].source` 32、`errors[].message` 512、そのほか 512 文字まで |
+| 文字列 | `agent_version` 64、`hostname` 253、`os`・`kernel` 256、`arch` 32、`mount` 1024、`errors[].source` 32、`errors[].message` 512、`systemd.failed[].unit`・`description` 256、`load` 32、そのほか 512 文字まで |
 | 時刻 | RFC 3339 |
 | `cpu_percent` | 0〜100 の有限の数 |
 | `load` | 0 以上の有限の数を 3 つ |
 | バイト、`uptime_sec` | 0 以上の安全な整数(2^53 − 1 まで) |
-| 件数 | `disks` 64、`errors` 20、`upgradable` 2000、`containers.items` 500、`repo_digests` 16 |
+| 件数 | `disks` 64、`errors` 20、`upgradable` 2000、`containers.items` 500、`repo_digests` 16、`systemd.failed` 100 |
+| `health` | `starting`、`healthy`、`unhealthy`、`null` |
+| `restart_count` | 0 以上の安全な整数 |
 
-エージェントは、送る前に同じ制限に収める(件数は切り詰め、文字列は切り、`errors` に書く)。本文全体の 256 KiB にも収める。超えるときは、一覧の後ろを次の順に減らす(`packages` と `containers` の有無と無関係に)。`upgradable` のセキュリティでないもの、停止中のコンテナ、`upgradable` のセキュリティが不明のもの、稼働中のコンテナ、`upgradable` のセキュリティのもの。`containers.items` の件数を 500 に切り詰めるときも、稼働中を先に残す。1 つの項目のために本文全体が拒否され、サーバーが Stale に見え続けることを避けるため。
+エージェントは、送る前に同じ制限に収める(件数は切り詰め、文字列は切り、`errors` に書く)。本文全体の 256 KiB にも収める。超えるときは、一覧の後ろを次の順に減らす(`packages` と `containers` の有無と無関係に)。`upgradable` のセキュリティでないもの、停止中のコンテナ、`upgradable` のセキュリティが不明のもの、稼働中のコンテナ、`upgradable` のセキュリティのもの、`systemd.failed`。`systemd.failed` は普通は数 KB だが、最悪(100 件、各 256 文字の名前と説明がすべて 6 バイトのエスケープ)では約 300 KB になり、それだけで上限を超えうるので、最後の段で減らす。`containers.items` の件数を 500 に切り詰めるときも、稼働中を先に残す。1 つの項目のために本文全体が拒否され、サーバーが Stale に見え続けることを避けるため。
 
 ## 応答
 

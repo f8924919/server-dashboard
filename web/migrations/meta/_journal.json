@@ -50,6 +50,13 @@
       "when": 1797749798707,
       "tag": "0006_agent_release",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797753973617,
+      "tag": "0007_snapshots_systemd",
+      "breakpoints": true
     }
   ]
 }

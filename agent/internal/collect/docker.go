@@ -69,7 +69,13 @@ type dockerInspect struct {
 	State struct {
 		Status    string `json:"Status"`
 		StartedAt string `json:"StartedAt"`
+		// Health は、healthcheck が無ければ無い。
+		Health *struct {
+			Status string `json:"Status"`
+		} `json:"Health"`
 	} `json:"State"`
+	// RestartCount は State の中でなく、最上位にある。
+	RestartCount uint64 `json:"RestartCount"`
 }
 
 // dockerImage は、GET /images/{id}/json のうち使う項目。
@@ -119,11 +125,20 @@ func (d *dockerClient) collect(ctx context.Context) (*payload.Containers, error)
 
 func toContainer(in dockerInspect, digests []string) payload.Container {
 	c := payload.Container{
-		Name:        strings.TrimPrefix(in.Name, "/"),
-		Image:       in.Config.Image,
-		ImageID:     in.Image,
-		RepoDigests: append([]string{}, digests...),
-		State:       in.State.Status,
+		Name:         strings.TrimPrefix(in.Name, "/"),
+		Image:        in.Config.Image,
+		ImageID:      in.Image,
+		RepoDigests:  append([]string{}, digests...),
+		State:        in.State.Status,
+		RestartCount: in.RestartCount,
+	}
+	// healthcheck の無いコンテナは Health が無いか、Status が none。知らない値も null にする。
+	if h := in.State.Health; h != nil {
+		switch h.Status {
+		case "starting", "healthy", "unhealthy":
+			v := h.Status
+			c.Health = &v
+		}
 	}
 	if v, ok := in.Config.Labels[composeProjectLabel]; ok {
 		c.ComposeProject = &v

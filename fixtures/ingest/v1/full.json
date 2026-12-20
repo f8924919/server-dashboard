@@ -64,7 +64,9 @@
           "ghcr.io/example/app@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
         ],
         "state": "running",
-        "started_at": "2026-11-15T10:00:00Z"
+        "started_at": "2026-11-15T10:00:00Z",
+        "health": "unhealthy",
+        "restart_count": 3
       },
       {
         "name": "standalone",
@@ -74,11 +76,27 @@
         "image_id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
         "repo_digests": [],
         "state": "exited",
-        "started_at": "2026-11-01T00:00:00Z"
+        "started_at": "2026-11-01T00:00:00Z",
+        "health": null,
+        "restart_count": 0
       }
     ]
   },
   "unknown_future_field": {
     "ignored": true
+  },
+  "systemd": {
+    "failed": [
+      {
+        "unit": "backup.service",
+        "load": "loaded",
+        "description": "Nightly backup"
+      },
+      {
+        "unit": "old-job.service",
+        "load": "not-found",
+        "description": "old-job.service"
+      }
+    ]
   }
 }
