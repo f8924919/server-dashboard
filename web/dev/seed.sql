@@ -51,14 +51,14 @@ UPDATE snapshots SET packages_state = 'ok', packages_ok_at = received_at,
 UPDATE snapshots SET packages_state = 'failed', packages_ok_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 hours'),
   packages = json_object('manager', 'dnf', 'checked_at', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-9 hours'),
     'upgradable', json('[{"name":"kernel-uek.x86_64","current":"5.15.0-302.167.6.el9uek","candidate":"5.15.0-305.176.4.el9uek","security":true}]')),
-  errors = '[{"source":"reboot","message":"needs-restarting の結果を判定できない(終了コード 1): Error: Cache-only enabled"},{"source":"dnf","message":"dnf check-update が 60 秒で終わらなかった"}]'
+  errors = '[{"source":"reboot","message":"needs-restarting の結果を判定できない(終了コード 1): Error: Cache-only enabled"},{"source":"dnf","message":"dnf check-update が 60 秒で終わらなかった"},{"source":"systemd","message":"systemctl が終了コード 1: Failed to connect to bus"}]'
   WHERE server_id = 'dev-vps';
 
 -- コンテナ: ubuntu と vps は docker、alma は Podman(未対応)。
 UPDATE snapshots SET containers_state = 'ok', containers_ok_at = received_at,
   containers = json('{"runtime":"docker","supported":true,"items":[
-    {"name":"app-web-1","compose_project":"app","compose_service":"web","image":"ghcr.io/example/app:1.4","image_id":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","repo_digests":["ghcr.io/example/app@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],"state":"running","started_at":"2026-12-10T08:00:00.123456789Z"},
-    {"name":"app-db-1","compose_project":"app","compose_service":"db","image":"postgres:16","image_id":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","repo_digests":["postgres@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"],"state":"running","started_at":"2026-12-10T08:00:00Z"},
+    {"name":"app-web-1","compose_project":"app","compose_service":"web","image":"ghcr.io/example/app:1.4","image_id":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","repo_digests":["ghcr.io/example/app@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],"state":"running","started_at":"2026-12-10T08:00:00.123456789Z","health":"unhealthy","restart_count":3},
+    {"name":"app-db-1","compose_project":"app","compose_service":"db","image":"postgres:16","image_id":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","repo_digests":["postgres@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"],"state":"running","started_at":"2026-12-10T08:00:00Z","health":"healthy","restart_count":0},
     {"name":"media-jellyfin-1","compose_project":"media","compose_service":"jellyfin","image":"lscr.io/linuxserver/jellyfin","image_id":"sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","repo_digests":["lscr.io/linuxserver/jellyfin@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"],"state":"exited","started_at":"2026-12-01T00:00:00Z"},
     {"name":"scratch","compose_project":null,"compose_service":null,"image":"mytool","image_id":"sha256:1111111111111111111111111111111111111111111111111111111111111111","repo_digests":[],"state":"created","started_at":null}
   ]}')
@@ -66,6 +66,15 @@ UPDATE snapshots SET containers_state = 'ok', containers_ok_at = received_at,
 UPDATE snapshots SET containers_state = 'ok', containers_ok_at = received_at,
   containers = json('{"runtime":"podman","supported":false,"items":[]}')
   WHERE server_id = 'dev-alma';
+
+-- 失敗した systemd の unit: ubuntu は 2 つ(1 つは unit ファイルなし)、alma は無し、vps は取得失敗。
+-- コンテナの一部は、0.1.0 のエージェントと同じく health と restart_count が無い。
+UPDATE snapshots SET systemd_state = 'ok', systemd_ok_at = received_at,
+  systemd = json('{"failed":[{"unit":"backup.service","load":"loaded","description":"Nightly backup"},{"unit":"old-job.service","load":"not-found","description":"old-job.service"}]}')
+  WHERE server_id = 'dev-ubuntu';
+UPDATE snapshots SET systemd_state = 'ok', systemd_ok_at = received_at, systemd = json('{"failed":[]}')
+  WHERE server_id = 'dev-alma';
+UPDATE snapshots SET systemd_state = 'failed' WHERE server_id = 'dev-vps';
 
 -- コンテナの更新の判定(Cron が書く表)。app:1.4 は更新あり、postgres は最新、jellyfin は前回の確認が失敗。
 INSERT INTO image_checks (ref, arch, head_digest, head_at, platform_digest, platform_of, config_digest, checked_at, error, seen_at) VALUES

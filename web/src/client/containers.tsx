@@ -39,6 +39,11 @@ export function ContainersLine({
 									・<span aria-hidden="true">▲</span> 更新あり {data.updates}
 								</span>
 							)}
+							{data.unhealthy > 0 && (
+								<span className="flag flag-warning">
+									・<span aria-hidden="true">▲</span> unhealthy {data.unhealthy}
+								</span>
+							)}
 						</>
 					) : data.runtime === "podman" ? (
 						"コンテナ: 未対応(Podman)"
@@ -97,6 +102,31 @@ function UpdateCell({ update }: { update: ContainerUpdate }) {
 				</span>
 			);
 	}
+}
+
+/** 詳細の表の「状態」の欄。health と再起動の回数を添える(古いエージェントでは null)。 */
+function StateCell({ item }: { item: ContainerItem }) {
+	return (
+		<>
+			{item.state === "running" ? (
+				<span className="status status-online">
+					<span aria-hidden="true">●</span> running
+				</span>
+			) : (
+				<span className="muted">{item.state}</span>
+			)}
+			{item.health === "unhealthy" ? (
+				<span className="flag flag-warning">
+					(<span aria-hidden="true">▲</span> unhealthy)
+				</span>
+			) : (
+				item.health !== null && <span className="muted">({item.health})</span>
+			)}
+			{item.restart_count !== null && item.restart_count > 0 && (
+				<span className="muted"> 再起動 {item.restart_count} 回</span>
+			)}
+		</>
+	);
 }
 
 /** Compose のプロジェクトごとにまとめる。null は「(Compose 外)」。並びは API の順を保つ。 */
@@ -181,13 +211,7 @@ export function ContainersSection({
 											<td className="mono">{c.name}</td>
 											<td className="mono">{c.image}</td>
 											<td>
-												{c.state === "running" ? (
-													<span className="status status-online">
-														<span aria-hidden="true">●</span> running
-													</span>
-												) : (
-													<span className="muted">{c.state}</span>
-												)}
+												<StateCell item={c} />
 											</td>
 											<td>
 												{c.started_at ? (

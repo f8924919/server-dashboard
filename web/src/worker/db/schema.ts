@@ -71,6 +71,16 @@ export const snapshots = sqliteTable("snapshots", {
 	containers: text("containers"),
 	/** containers を保存した受信の時刻。 */
 	containersOkAt: text("containers_ok_at"),
+	/** systemd の失敗した unit の状態。意味は packagesState と同じ。 */
+	systemdState: text("systemd_state", {
+		enum: ["ok", "failed", "not_collected"],
+	})
+		.notNull()
+		.default("not_collected"),
+	/** JSON: { failed: [{ unit, load, description }] }。 */
+	systemd: text("systemd"),
+	/** systemd を保存した受信の時刻。 */
+	systemdOkAt: text("systemd_ok_at"),
 });
 
 /** 受信ごとのリソースの値。7 日で消す。 */

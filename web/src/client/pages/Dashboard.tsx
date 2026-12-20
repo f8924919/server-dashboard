@@ -9,6 +9,7 @@ import { ContainersLine } from "../containers";
 import { duration, ratio, relativeTime } from "../format";
 import { PackagesLine } from "../packages";
 import { QueryState } from "../QueryState";
+import { SystemdFlag } from "../systemd";
 
 export function Dashboard() {
 	const q = useQuery({
@@ -99,6 +100,7 @@ function ServerCard({ server }: { server: ServerSummary }) {
 					<AgentLine current={s.agent_version} update={s.agent_update} />
 					<div className="card-flags">
 						<RebootFlag value={s.reboot_required} />
+						<SystemdFlag systemd={s.systemd} />
 						<ErrorFlag count={s.error_count} />
 					</div>
 				</>

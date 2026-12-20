@@ -1,7 +1,9 @@
 // コンテナの保存と表示(docs/spec/ingest-api.md、screens.md)。packages.test.ts と同じ組み合わせを確かめる。
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
+import old from "../../fixtures/ingest/v1/agent-0.1.0/full.json";
 import edge from "../../fixtures/ingest/v1/containers-edge.json";
+import full from "../../fixtures/ingest/v1/full.json";
 import hostOnly from "../../fixtures/ingest/v1/host-only.json";
 import podman from "../../fixtures/ingest/v1/podman-unsupported.json";
 import type {
@@ -39,7 +41,7 @@ type Payload = Record<string, unknown>;
 const base = (): Payload => structuredClone(hostOnly) as Payload;
 const withEdge = (): Payload => structuredClone(edge) as Payload;
 
-async function ingest(server: string, payload: Payload) {
+async function ingest(server: string, payload: Payload, status = 200) {
 	const res = await app.request(
 		"/api/ingest",
 		{
@@ -52,7 +54,7 @@ async function ingest(server: string, payload: Payload) {
 		},
 		env,
 	);
-	expect(res.status).toBe(200);
+	expect(res.status).toBe(status);
 }
 
 async function detail(id: string) {
@@ -146,6 +148,35 @@ describe("表示", () => {
 			"proj2-worker-1",
 			"tool-once",
 		]);
+	});
+
+	it("health と再起動の回数、unhealthy の数", async () => {
+		await ingest("ct-a", structuredClone(full) as Payload);
+		const c = (await detail("ct-a")).containers;
+		expect(c.data?.unhealthy).toBe(1);
+		expect(
+			c.data?.items.map((i) => [i.name, i.health, i.restart_count]),
+		).toEqual([
+			["app-web-1", "unhealthy", 3],
+			["standalone", null, 0],
+		]);
+	});
+
+	it("0.1.0 のエージェント(health と restart_count が無い)は、failed にせず null で返す", async () => {
+		await ingest("ct-a", structuredClone(old) as Payload);
+		const c = (await detail("ct-a")).containers;
+		expect(c.state).toBe("ok");
+		expect(c.data?.unhealthy).toBe(0);
+		for (const i of c.data?.items ?? []) {
+			expect([i.health, i.restart_count]).toEqual([null, null]);
+		}
+		expect(c.data?.items.length).toBeGreaterThan(0);
+	});
+
+	it("未知の health は 400", async () => {
+		const p = structuredClone(full) as typeof full;
+		(p.containers.items[0] as { health: string | null }).health = "none";
+		await ingest("ct-a", p as Payload, 400);
 	});
 
 	it("podman は ok で、supported が false", async () => {

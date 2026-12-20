@@ -12,6 +12,7 @@ import type {
 	ServerStatus,
 	ServerSummary,
 	SnapshotSummary,
+	SystemdDetail,
 } from "../../shared/api";
 import { agentUpdate, loadAgentRelease, toInfo } from "../agentRelease";
 import {
@@ -24,6 +25,7 @@ import { NEXT_INTERVAL_SEC } from "../ingest/route";
 import {
 	containers as containersSchema,
 	packages as packagesSchema,
+	systemd as systemdSchema,
 } from "../ingest/schema";
 import { checkKey, judge, type Lookups, manifestKey } from "../registry/judge";
 
@@ -137,7 +139,13 @@ export function readContainers(
 	if (!parsed.success) return { state: "failed", data: null };
 	const c = parsed.data;
 	const items: ContainerItem[] = c.items
-		.map((i) => ({ ...i, update: judge(i, row.arch, lookups, now) }))
+		.map((i) => ({
+			...i,
+			// 古いエージェントの行には無い(docs/spec/ingest-api.md)。
+			health: i.health ?? null,
+			restart_count: i.restart_count ?? null,
+			update: judge(i, row.arch, lookups, now),
+		}))
 		.sort(compareContainers);
 	return {
 		state: row.containersState === "ok" ? "ok" : "failed",
@@ -148,7 +156,34 @@ export function readContainers(
 			count: items.length,
 			running: items.filter((i) => i.state === "running").length,
 			updates: items.filter((i) => i.update.status === "available").length,
+			unhealthy: items.filter((i) => i.health === "unhealthy").length,
 			items,
+		},
+	};
+}
+
+/** 保存した systemd の JSON を読む。壊れていれば failed として扱う(readPackages と同じ)。 */
+export function readSystemd(row: SnapshotRow): SystemdDetail {
+	if (row.systemdState === "not_collected") {
+		return { state: "not_collected", data: null };
+	}
+	if (row.systemd === null || row.systemdOkAt === null) {
+		return { state: "failed", data: null };
+	}
+	let parsed: ReturnType<typeof systemdSchema.safeParse>;
+	try {
+		parsed = systemdSchema.safeParse(JSON.parse(row.systemd));
+	} catch {
+		return { state: "failed", data: null };
+	}
+	if (!parsed.success) return { state: "failed", data: null };
+	const failed = [...parsed.data.failed].sort((a, b) => byText(a.unit, b.unit));
+	return {
+		state: row.systemdState === "ok" ? "ok" : "failed",
+		data: {
+			received_at: row.systemdOkAt,
+			failed_count: failed.length,
+			failed,
 		},
 	};
 }
@@ -211,24 +246,26 @@ function toSnapshot(
 	const errors = parseArray<CollectError>(row.errors);
 	const packages = readPackages(row);
 	const containers = readContainers(row, lookups, now);
-	const summary: Omit<SnapshotSummary, "packages" | "containers"> = {
-		received_at: row.receivedAt,
-		collected_at: row.collectedAt,
-		agent_version: row.agentVersion,
-		agent_update: agentUpdate(row.agentVersion, latestAgent),
-		hostname: row.hostname,
-		os: row.os,
-		kernel: row.kernel,
-		arch: row.arch,
-		uptime_sec: row.uptimeSec,
-		reboot_required: row.rebootRequired,
-		cpu_percent: row.cpuPercent,
-		load: [row.load1, row.load5, row.load15],
-		mem_total_bytes: row.memTotalBytes,
-		mem_used_bytes: row.memUsedBytes,
-		disk_used_max_ratio: diskUsedMaxRatio(disks),
-		error_count: errors.length,
-	};
+	const systemd = readSystemd(row);
+	const summary: Omit<SnapshotSummary, "packages" | "containers" | "systemd"> =
+		{
+			received_at: row.receivedAt,
+			collected_at: row.collectedAt,
+			agent_version: row.agentVersion,
+			agent_update: agentUpdate(row.agentVersion, latestAgent),
+			hostname: row.hostname,
+			os: row.os,
+			kernel: row.kernel,
+			arch: row.arch,
+			uptime_sec: row.uptimeSec,
+			reboot_required: row.rebootRequired,
+			cpu_percent: row.cpuPercent,
+			load: [row.load1, row.load5, row.load15],
+			mem_total_bytes: row.memTotalBytes,
+			mem_used_bytes: row.memUsedBytes,
+			disk_used_max_ratio: diskUsedMaxRatio(disks),
+			error_count: errors.length,
+		};
 	const packagesSummary: SnapshotSummary["packages"] = {
 		state: packages.state,
 		data: packages.data && {
@@ -248,6 +285,14 @@ function toSnapshot(
 			count: containers.data.count,
 			running: containers.data.running,
 			updates: containers.data.updates,
+			unhealthy: containers.data.unhealthy,
+		},
+	};
+	const systemdSummary: SnapshotSummary["systemd"] = {
+		state: systemd.state,
+		data: systemd.data && {
+			received_at: systemd.data.received_at,
+			failed_count: systemd.data.failed_count,
 		},
 	};
 	return {
@@ -255,8 +300,9 @@ function toSnapshot(
 			...summary,
 			packages: packagesSummary,
 			containers: containersSummary,
+			systemd: systemdSummary,
 		},
-		detail: { ...summary, disks, errors, packages, containers },
+		detail: { ...summary, disks, errors, packages, containers, systemd },
 	};
 }
 

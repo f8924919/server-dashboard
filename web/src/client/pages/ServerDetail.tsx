@@ -8,6 +8,7 @@ import { ContainersSection } from "../containers";
 import { bytes, dateTime, duration, ratio, relativeTime } from "../format";
 import { PackagesSection } from "../packages";
 import { QueryState } from "../QueryState";
+import { SystemdFlag, SystemdSection } from "../systemd";
 
 class NotFound extends ApiError {}
 
@@ -55,6 +56,7 @@ function Detail({ data }: { data: ServerDetailResponse }) {
 				<>
 					<div className="card-flags">
 						<RebootFlag value={s.reboot_required} />
+						<SystemdFlag systemd={s.systemd} />
 						<ErrorFlag count={s.error_count} />
 					</div>
 
@@ -169,6 +171,8 @@ function Detail({ data }: { data: ServerDetailResponse }) {
 					<PackagesSection packages={s.packages} errors={s.errors} />
 
 					<ContainersSection containers={s.containers} errors={s.errors} />
+
+					<SystemdSection systemd={s.systemd} errors={s.errors} />
 				</>
 			)}
 		</article>

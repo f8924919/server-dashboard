@@ -81,8 +81,9 @@ func fakeDocker(c *payload.Containers, err error) func(context.Context, string) 
 func sampleContainers() *payload.Containers {
 	proj, svc := "app", "web"
 	started := "2026-12-16T21:04:11.123456789Z"
+	health := "unhealthy"
 	return &payload.Containers{Runtime: "docker", Supported: true, Items: []payload.Container{
-		{Name: "app-web-1", ComposeProject: &proj, ComposeService: &svc, Image: "ghcr.io/example/app:1.4", ImageID: "sha256:aa", RepoDigests: []string{"ghcr.io/example/app@sha256:bb"}, State: "running", StartedAt: &started},
+		{Name: "app-web-1", ComposeProject: &proj, ComposeService: &svc, Image: "ghcr.io/example/app:1.4", ImageID: "sha256:aa", RepoDigests: []string{"ghcr.io/example/app@sha256:bb"}, State: "running", StartedAt: &started, Health: &health, RestartCount: 3},
 		{Name: "solo", Image: "busybox", ImageID: "sha256:cc", RepoDigests: []string{}, State: "created"},
 	}}
 }
@@ -120,14 +121,14 @@ func TestPayloadMatchesFixtures(t *testing.T) {
 			if errs != nil {
 				t.Fatal(errs)
 			}
-			got := marshalValid(t, build(sampleResult(), payload.PackagesField{}, ct, testNow))
+			got := marshalValid(t, build(sampleResult(), payload.PackagesField{}, ct, payload.SystemdField{}, testNow))
 			if g, w := shape(got), shape(readFixture(t, c.fixture)); g != w {
 				t.Errorf("形が違う\n got: %s\nwant: %s", g, w)
 			}
 		})
 	}
 	t.Run("両方を省略", func(t *testing.T) {
-		got := marshalValid(t, build(sampleResult(), payload.PackagesField{}, payload.ContainersField{}, testNow))
+		got := marshalValid(t, build(sampleResult(), payload.PackagesField{}, payload.ContainersField{}, payload.SystemdField{}, testNow))
 		if g, w := shape(got), shape(readFixture(t, "host-only.json")); g != w {
 			t.Errorf("形が違う\n got: %s\nwant: %s", g, w)
 		}
@@ -149,7 +150,7 @@ func TestContainersMatchFixtures(t *testing.T) {
 			ct, errs := collectContainers(context.Background(), config.Config{ContainerRuntime: "docker"}, c.docker)
 			r := sampleResult()
 			r.Errors = errs
-			g := marshalValid(t, build(r, payload.PackagesField{}, ct, testNow))
+			g := marshalValid(t, build(r, payload.PackagesField{}, ct, payload.SystemdField{}, testNow))
 			w := readFixture(t, c.fixture)
 			gv, gok := g["containers"]
 			wv, wok := w["containers"]
@@ -205,7 +206,7 @@ func TestFixturesPassAgentValidation(t *testing.T) {
 
 func TestBuildCollectedAtIsUTC(t *testing.T) {
 	jst := time.FixedZone("JST", 9*60*60)
-	p := build(sampleResult(), payload.PackagesField{}, payload.ContainersField{}, time.Date(2026, 12, 17, 12, 0, 0, 0, jst))
+	p := build(sampleResult(), payload.PackagesField{}, payload.ContainersField{}, payload.SystemdField{}, time.Date(2026, 12, 17, 12, 0, 0, 0, jst))
 	if p.CollectedAt != "2026-12-17T03:00:00Z" {
 		t.Errorf("collected_at = %q", p.CollectedAt)
 	}
@@ -230,7 +231,7 @@ func TestPackagesMatchFixtures(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			p := build(sampleResult(), c.field, payload.ContainersField{}, testNow)
+			p := build(sampleResult(), c.field, payload.ContainersField{}, payload.SystemdField{}, testNow)
 			if err := payload.Validate(&p); err != nil {
 				t.Fatal(err)
 			}
@@ -250,6 +251,61 @@ func TestPackagesMatchFixtures(t *testing.T) {
 				t.Errorf("packages の形が違う\n got: %v %s\nwant: %v %s", gok, shape(gv), wok, shape(wv))
 			}
 		})
+	}
+}
+
+// systemd の 3 通りが、fixture の systemd と同じ形で出ること。
+func TestSystemdMatchFixtures(t *testing.T) {
+	list := payload.SystemdField{Present: true, Value: &payload.Systemd{Failed: []payload.FailedUnit{
+		{Unit: "a.service", Load: "loaded", Description: "A"},
+	}}}
+	cases := []struct {
+		name    string
+		field   payload.SystemdField
+		fixture string
+	}{
+		{"一覧", list, "full.json"},
+		{"取得失敗", payload.SystemdField{Present: true}, "failures.json"},
+		{"省略", payload.SystemdField{}, "host-only.json"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			g := marshalValid(t, build(sampleResult(), payload.PackagesField{}, payload.ContainersField{}, c.field, testNow))
+			w := readFixture(t, c.fixture)
+			gv, gok := g["systemd"]
+			wv, wok := w["systemd"]
+			if gok != wok || shape(gv) != shape(wv) {
+				t.Errorf("systemd の形が違う\n got: %v %s\nwant: %v %s", gok, shape(gv), wok, shape(wv))
+			}
+		})
+	}
+}
+
+func TestCollectSystemdNoSystemdOmits(t *testing.T) {
+	sys := collect.System{Root: t.TempDir(), Run: func(context.Context, string, ...string) (collect.Output, error) {
+		t.Fatal("systemd が無ければ systemctl を呼ばない")
+		return collect.Output{}, nil
+	}}
+	f, errs := collectSystemd(context.Background(), sys)
+	if f.Present || errs != nil {
+		t.Errorf("systemd が無ければ省略: %+v %v", f, errs)
+	}
+}
+
+func TestCollectSystemdFailureSendsNullWithReason(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "run/systemd/system"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sys := collect.System{Root: root, Run: func(context.Context, string, ...string) (collect.Output, error) {
+		return collect.Output{Code: 1, Stderr: "Failed to connect to bus: Permission denied"}, nil
+	}}
+	f, errs := collectSystemd(context.Background(), sys)
+	if !f.Present || f.Value != nil {
+		t.Errorf("取得失敗なら null: %+v", f)
+	}
+	if len(errs) != 1 || errs[0].Source != "systemd" || !strings.Contains(errs[0].Message, "Failed to connect to bus") {
+		t.Errorf("errors = %+v", errs)
 	}
 }
 

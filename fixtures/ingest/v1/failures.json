@@ -23,6 +23,7 @@
   },
   "packages": null,
   "containers": null,
+  "systemd": null,
   "errors": [
     {
       "source": "dnf",
@@ -31,6 +32,10 @@
     {
       "source": "docker",
       "message": "permission denied"
+    },
+    {
+      "source": "systemd",
+      "message": "systemctl が終了コード 1: Failed to connect to bus"
     }
   ]
 }

@@ -16,6 +16,7 @@ type Payload struct {
 	Resources     Resources       `json:"resources"`
 	Packages      PackagesField   `json:"packages,omitzero"`
 	Containers    ContainersField `json:"containers,omitzero"`
+	Systemd       SystemdField    `json:"systemd,omitzero"`
 	Errors        []CollectError  `json:"errors,omitempty"`
 }
 
@@ -62,6 +63,10 @@ type Container struct {
 	RepoDigests    []string `json:"repo_digests"`
 	State          string   `json:"state"`
 	StartedAt      *string  `json:"started_at"`
+	// Health は healthcheck の状態(starting、healthy、unhealthy)。healthcheck が無ければ nil。
+	Health *string `json:"health"`
+	// RestartCount は、再起動の方針で起動し直した回数。
+	RestartCount uint64 `json:"restart_count"`
 }
 
 // CollectError は、集められなかった、または切り詰めたことの記録。
@@ -82,6 +87,21 @@ type PackagesField = Section[Packages]
 
 // ContainersField は、containers の項目。
 type ContainersField = Section[Containers]
+
+// SystemdField は、systemd の項目。systemd で動いていなければ省略する。
+type SystemdField = Section[Systemd]
+
+// Systemd は、system の unit のうち failed のもの。
+type Systemd struct {
+	Failed []FailedUnit `json:"failed"`
+}
+
+// FailedUnit は、failed の unit 1 つ。Load は not-found(unit のファイルが無い)などの LOAD の状態。
+type FailedUnit struct {
+	Unit        string `json:"unit"`
+	Load        string `json:"load"`
+	Description string `json:"description"`
+}
 
 // IsZero は、omitzero で省略するかを決める。
 func (f Section[T]) IsZero() bool { return !f.Present }

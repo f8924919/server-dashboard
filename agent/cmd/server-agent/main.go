@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -70,8 +71,21 @@ func collectContainers(ctx context.Context, cfg config.Config, docker func(conte
 	return payload.ContainersField{Present: true, Value: c}, nil
 }
 
+// collectSystemd は、失敗した systemd の unit を集める。systemd で動いていなければ省略する。
+// 失敗したら systemd を null にして errors に理由を書く。
+func collectSystemd(ctx context.Context, sys collect.System) (payload.SystemdField, []payload.CollectError) {
+	sd, err := collect.FailedUnits(ctx, sys)
+	if errors.Is(err, collect.ErrNoSystemd) {
+		return payload.SystemdField{}, nil
+	}
+	if err != nil {
+		return payload.SystemdField{Present: true}, []payload.CollectError{{Source: "systemd", Message: err.Error()}}
+	}
+	return payload.SystemdField{Present: true, Value: sd}, nil
+}
+
 // build は、集めた値から payload を作る。
-func build(r collect.Result, packages payload.PackagesField, containers payload.ContainersField, now time.Time) payload.Payload {
+func build(r collect.Result, packages payload.PackagesField, containers payload.ContainersField, systemd payload.SystemdField, now time.Time) payload.Payload {
 	p := payload.Payload{
 		SchemaVersion: payload.SchemaVersion,
 		AgentVersion:  version.String(),
@@ -80,6 +94,7 @@ func build(r collect.Result, packages payload.PackagesField, containers payload.
 		Resources:     r.Resources,
 		Packages:      packages,
 		Containers:    containers,
+		Systemd:       systemd,
 		Errors:        r.Errors,
 	}
 	payload.Sanitize(&p)
@@ -100,7 +115,9 @@ func run(ctx context.Context, configPath string, dryRun bool) error {
 	r.Errors = append(r.Errors, perrs...)
 	containers, cerrs := collectContainers(ctx, cfg, collect.Docker)
 	r.Errors = append(r.Errors, cerrs...)
-	p := build(r, packages, containers, time.Now())
+	systemd, serrs := collectSystemd(ctx, sys)
+	r.Errors = append(r.Errors, serrs...)
+	p := build(r, packages, containers, systemd, time.Now())
 	if err := payload.Validate(&p); err != nil {
 		return fmt.Errorf("送る前の確認に失敗: %w", err)
 	}
