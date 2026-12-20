@@ -1,4 +1,6 @@
+import { sql } from "drizzle-orm";
 import {
+	check,
 	index,
 	integer,
 	primaryKey,
@@ -185,3 +187,33 @@ export const auditLog = sqliteTable(
 	},
 	(t) => [index("audit_log_at_idx").on(t.at)],
 );
+
+export const AGENT_RELEASE_ERRORS = [
+	"http",
+	"rate_limited",
+	"redirect",
+	"network",
+	"too_large",
+	"invalid",
+] as const;
+export type AgentReleaseError = (typeof AGENT_RELEASE_ERRORS)[number];
+
+/** GitHub Releases の、エージェントの最新の版(agent/vX.Y.Z)。1 行だけ。毎時の Cron が書く。 */
+export const agentRelease = sqliteTable(
+	"agent_release",
+	{
+		id: integer("id").primaryKey(),
+		/** 最新の x.y.z。リリースが無ければ NULL。 */
+		version: text("version"),
+		publishedAt: text("published_at"),
+		/** 最後に成功した時刻。 */
+		okAt: text("ok_at"),
+		/** 最後に確かめた時刻(成否を問わない)。 */
+		checkedAt: text("checked_at").notNull(),
+		/** 最後の確認の失敗の区分。成功したら NULL。 */
+		error: text("error", { enum: AGENT_RELEASE_ERRORS }),
+	},
+	(t) => [check("agent_release_single_row", sql`${t.id} = 1`)],
+);
+
+export type AgentRelease = typeof agentRelease.$inferSelect;

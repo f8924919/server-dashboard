@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import type { ServerListResponse, ServerSummary } from "../../shared/api";
 import { countUpdates } from "../../shared/updates";
+import { AgentLine } from "../agent";
 import { getJson } from "../api";
 import { ErrorFlag, Meter, RebootFlag, StatusBadge } from "../components";
 import { ContainersLine } from "../containers";
@@ -95,6 +96,7 @@ function ServerCard({ server }: { server: ServerSummary }) {
 					</div>
 					<PackagesLine packages={s.packages} />
 					<ContainersLine containers={s.containers} />
+					<AgentLine current={s.agent_version} update={s.agent_update} />
 					<div className="card-flags">
 						<RebootFlag value={s.reboot_required} />
 						<ErrorFlag count={s.error_count} />

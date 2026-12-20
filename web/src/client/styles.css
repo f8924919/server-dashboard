@@ -401,7 +401,12 @@ td .meter .meter-label {
 	justify-content: start;
 }
 
-.card-stale .pkg-line {
+.agent-line {
+	margin-top: 10px;
+	font-size: 0.85rem;
+}
+.card-stale .pkg-line,
+.card-stale .agent-line {
 	opacity: 0.55;
 }
 /* プロジェクトごとの表で、列の幅をそろえる。 */

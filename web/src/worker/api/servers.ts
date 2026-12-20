@@ -13,6 +13,7 @@ import type {
 	ServerSummary,
 	SnapshotSummary,
 } from "../../shared/api";
+import { agentUpdate, loadAgentRelease, toInfo } from "../agentRelease";
 import {
 	imageChecks,
 	manifestPlatforms,
@@ -200,7 +201,12 @@ export async function loadLookups(d1: D1Database): Promise<Lookups> {
 	};
 }
 
-function toSnapshot(row: SnapshotRow, lookups: Lookups, now: Date) {
+function toSnapshot(
+	row: SnapshotRow,
+	lookups: Lookups,
+	now: Date,
+	latestAgent: string | null,
+) {
 	const disks = parseArray<DiskUsage>(row.disks);
 	const errors = parseArray<CollectError>(row.errors);
 	const packages = readPackages(row);
@@ -209,6 +215,7 @@ function toSnapshot(row: SnapshotRow, lookups: Lookups, now: Date) {
 		received_at: row.receivedAt,
 		collected_at: row.collectedAt,
 		agent_version: row.agentVersion,
+		agent_update: agentUpdate(row.agentVersion, latestAgent),
 		hostname: row.hostname,
 		os: row.os,
 		kernel: row.kernel,
@@ -272,18 +279,23 @@ export async function listServers(
 	d1: D1Database,
 	now: Date,
 ): Promise<ServerListResponse> {
-	const { rows, lookups } = await loadEnabled(d1);
+	const [{ rows, lookups }, release] = await Promise.all([
+		loadEnabled(d1),
+		loadAgentRelease(d1),
+	]);
+	const latest = release?.version ?? null;
 
 	const list: ServerSummary[] = rows.map(({ servers: s, snapshots: snap }) => ({
 		id: s.id,
 		display_name: s.displayName,
 		status: statusOf(snap?.receivedAt ?? null, now),
-		snapshot: snap ? toSnapshot(snap, lookups, now).summary : null,
+		snapshot: snap ? toSnapshot(snap, lookups, now, latest).summary : null,
 	}));
 	list.sort(compareServers);
 	return {
 		now: now.toISOString(),
 		stale_after_sec: STALE_AFTER_SEC,
+		agent_release: toInfo(release, now),
 		servers: list,
 	};
 }
@@ -301,12 +313,19 @@ export async function getServer(
 		.limit(1);
 	if (!row) return null;
 
+	const release = await loadAgentRelease(d1);
 	const snap = row.snapshots
-		? toSnapshot(row.snapshots, await loadLookups(d1), now)
+		? toSnapshot(
+				row.snapshots,
+				await loadLookups(d1),
+				now,
+				release?.version ?? null,
+			)
 		: null;
 	return {
 		now: now.toISOString(),
 		stale_after_sec: STALE_AFTER_SEC,
+		agent_release: toInfo(release, now),
 		server: {
 			id: row.servers.id,
 			display_name: row.servers.displayName,

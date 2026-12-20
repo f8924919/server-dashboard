@@ -43,6 +43,13 @@
       "when": 1797503837849,
       "tag": "0005_audit_log",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797749798707,
+      "tag": "0006_agent_release",
+      "breakpoints": true
     }
   ]
 }

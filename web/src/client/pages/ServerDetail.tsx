@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
 import type { ServerDetailResponse } from "../../shared/api";
+import { AgentFact } from "../agent";
 import { ApiError, getJson } from "../api";
 import { ErrorFlag, Meter, RebootFlag, StatusBadge } from "../components";
 import { ContainersSection } from "../containers";
@@ -71,7 +72,13 @@ function Detail({ data }: { data: ServerDetailResponse }) {
 							<dt>稼働時間</dt>
 							<dd>{duration(s.uptime_sec)}</dd>
 							<dt>エージェント</dt>
-							<dd>{s.agent_version}</dd>
+							<dd>
+								<AgentFact
+									current={s.agent_version}
+									update={s.agent_update}
+									release={data.agent_release}
+								/>
+							</dd>
 							<dt>最終受信</dt>
 							<dd>
 								{dateTime(s.received_at)}({relativeTime(s.received_at)})
