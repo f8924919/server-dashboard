@@ -103,9 +103,12 @@ jobs:
           go-version-file: agent/go.mod
           cache: false
       - name: Build packages (A and B)
+        # B は、出した版(packaging/test/fetch-release.sh)からも上げられるよう、それより大きい版にする。
         run: |
           packaging/build.sh 0.0.1 "$RUNNER_TEMP/pkg-a"
-          packaging/build.sh 0.0.2 "$RUNNER_TEMP/pkg-b"
+          packaging/build.sh 99.0.0 "$RUNNER_TEMP/pkg-b"
+      - name: Fetch released packages
+        run: packaging/test/fetch-release.sh "$RUNNER_TEMP/pkg-rel"
       - name: Install tests (amd64)
         if: matrix.arch == 'amd64'
         run: |
@@ -115,9 +118,15 @@ jobs:
           t "$UBUNTU" deb nss-conflict
           t "$ALMALINUX" rpm sysusers
           t "$ALMALINUX" rpm useradd
+          # 出した版から、このコミットの版に上げる(更新で動くのは、出した版の削除前のスクリプト)。
+          u() { packaging/test/run.sh "$1" "$2" sysusers amd64 "$RUNNER_TEMP/pkg-rel" "$RUNNER_TEMP/pkg-b"; }
+          u "$UBUNTU" deb
+          u "$ALMALINUX" rpm
       - name: Install tests (arm64)
         if: matrix.arch == 'arm64'
         run: |
           t() { packaging/test/run.sh "$1" "$2" "$3" arm64 "$RUNNER_TEMP/pkg-a" "$RUNNER_TEMP/pkg-b"; }
           t "$ORACLELINUX" rpm sysusers
           t "$UBUNTU" deb useradd
+          u() { packaging/test/run.sh "$1" "$2" sysusers arm64 "$RUNNER_TEMP/pkg-rel" "$RUNNER_TEMP/pkg-b"; }
+          u "$ORACLELINUX" rpm
