@@ -53,7 +53,7 @@ export class SendError extends ApiError {
  * Content-Type: application/json で送る(ブラウザが Origin を付ける)。
  */
 export async function sendJson<T>(
-	method: "POST" | "PATCH",
+	method: "POST" | "PATCH" | "DELETE",
 	path: string,
 	body: unknown,
 ): Promise<T> {
