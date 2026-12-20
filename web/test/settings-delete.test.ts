@@ -264,6 +264,14 @@ describe("削除", () => {
 describe("同時の変更", () => {
 	const before = { display_name: "server s1", access_client_id: "s1.access" };
 
+	it("変わっていなければ 1 を返す(metrics の行の数ではなく、消したサーバーの行の数)", async () => {
+		await insertServer("s1", "s1.access", false);
+		await seed("s1", 5);
+		expect(
+			await applyServerDelete(env.DB, "s1", before, "owner@example.com", now),
+		).toBe(1);
+	});
+
 	it("読んだ後に有効に戻されていれば、何も消さず記録もしない(0 を返す)", async () => {
 		await insertServer("s1", "s1.access", false);
 		await seed("s1");
