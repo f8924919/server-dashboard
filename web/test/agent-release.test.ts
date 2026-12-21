@@ -438,6 +438,7 @@ describe("runHourly の片方が失敗したとき", () => {
 
 	it("Release の確認が失敗しても、レジストリの確認を動かし、例外を外に出さない", async () => {
 		let imagesRan = false;
+		let tagsAfterImages = false;
 		await runHourly(
 			env.DB,
 			fetcher,
@@ -452,12 +453,17 @@ describe("runHourly の片方が失敗したとき", () => {
 				release: async () => {
 					throw new Error("D1 down");
 				},
+				tags: async () => {
+					tagsAfterImages = imagesRan;
+					return { checked: 0, due: 0, used: 0 };
+				},
 			},
 		);
 		expect(imagesRan).toBe(true);
+		expect(tagsAfterImages).toBe(true);
 	});
 
-	it("レジストリの確認が失敗しても、Release を確かめる(同期的に投げても)", async () => {
+	it("レジストリとタグの確認が失敗しても、Release を確かめ、例外を外に出さない(同期的に投げても)", async () => {
 		let releaseRan = false;
 		await runHourly(
 			env.DB,
@@ -472,6 +478,9 @@ describe("runHourly の片方が失敗したとき", () => {
 				release: async () => {
 					releaseRan = true;
 					return { requested: false, version: null, error: null };
+				},
+				tags: async () => {
+					throw new Error("tags down");
 				},
 			},
 		);

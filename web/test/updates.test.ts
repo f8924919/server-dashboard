@@ -2,6 +2,7 @@
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type {
+	ServerDetailResponse,
 	ServerListResponse,
 	UpdateRow,
 	UpdatesResponse,
@@ -126,9 +127,13 @@ async function insertChecks() {
 
 beforeEach(async () => {
 	await env.DB.batch(
-		["snapshots", "servers", "image_checks", "manifest_platforms"].map((t) =>
-			env.DB.prepare(`DELETE FROM ${t}`),
-		),
+		[
+			"snapshots",
+			"servers",
+			"image_checks",
+			"manifest_platforms",
+			"image_tags",
+		].map((t) => env.DB.prepare(`DELETE FROM ${t}`)),
 	);
 });
 
@@ -285,6 +290,8 @@ describe("絞り込み", () => {
 					kind,
 					name: `${server_id}-c`,
 					image: "x:1",
+					image_changed: true,
+					newer: null,
 				};
 	const items = [
 		row("a", "package", true),
@@ -331,8 +338,88 @@ describe("並び", () => {
 			server_status: "online" as const,
 			failed: false,
 		};
-		const c: UpdateRow = { ...base, kind: "container", name: "a", image: "x" };
+		const c: UpdateRow = {
+			...base,
+			kind: "container",
+			name: "a",
+			image: "x",
+			image_changed: true,
+			newer: null,
+		};
 		const p: UpdateRow = { ...base, kind: "package", ...pkg("z", false) };
 		expect([c, p].sort(compareUpdates)).toEqual([p, c]);
+	});
+});
+
+describe("新しい版のタグ", () => {
+	it("今のタグが最新でも更新に数え、一覧、詳細、更新一覧の件数が揃う", async () => {
+		await insertServer("s-web", "s-web.access");
+		await insertChecks();
+		const now = new Date().toISOString();
+		const pin = (name: string, tag: string, digest: string) =>
+			container(
+				name,
+				`ghcr.io/ex/${tag}`,
+				`ghcr.io/ex/${tag.split(":")[0]}@${digest}`,
+				null,
+			);
+		// both: タグの中身も変わり、新しい版もある。newer: 新しい版だけ。same: どちらも無い。
+		await env.DB.batch([
+			...["both:1.0", "newer:1.0", "same:1.0"].map((r) =>
+				env.DB.prepare(
+					"INSERT INTO image_checks (ref, arch, head_digest, head_at, platform_digest, platform_of, checked_at, seen_at) VALUES (?1, 'amd64', ?2, ?3, ?2, ?2, ?3, ?3)",
+				).bind(`ghcr.io/ex/${r}`, d("5"), now),
+			),
+			env.DB.prepare(
+				"INSERT INTO manifest_platforms (repo, digest, arch, status, platform_digest, fetched_at, seen_at) VALUES ('ghcr.io/ex/both', ?1, 'amd64', 'ok', ?1, ?2, ?2)",
+			).bind(d("b"), now),
+			...(
+				[
+					["both:1.0", "1.1"],
+					["newer:1.0", "2.0"],
+					["same:1.0", null],
+				] as const
+			).map(([r, newer]) =>
+				env.DB.prepare(
+					"INSERT INTO image_tags (ref, newer, comparable, ok_at, checked_at) VALUES (?1, ?2, 1, ?3, ?3)",
+				).bind(`ghcr.io/ex/${r}`, newer, now),
+			),
+		]);
+		await insertSnapshot("s-web", ago(60), {
+			containers: {
+				state: "ok",
+				items: [
+					pin("c-both", "both:1.0", d("b")),
+					pin("c-newer", "newer:1.0", d("5")),
+					pin("c-same", "same:1.0", d("5")),
+					pin("c-digest", "app:1", d("b")),
+				],
+			},
+		});
+
+		const { items } = await updates();
+		expect(
+			items.map((r) =>
+				r.kind === "container" ? [r.name, r.image_changed, r.newer] : r.name,
+			),
+		).toEqual([
+			["c-both", true, "1.1"],
+			["c-digest", true, null],
+			["c-newer", false, "2.0"],
+		]);
+		const list = await (await get("/api/servers")).json<ServerListResponse>();
+		expect(countUpdates(list.servers).total).toBe(3);
+		const { server } = await (
+			await get("/api/servers/s-web")
+		).json<ServerDetailResponse>();
+		const data = server.snapshot?.containers.data;
+		expect(data?.updates).toBe(3);
+		expect(data?.items.find((i) => i.name === "c-newer")?.update).toEqual({
+			status: "latest",
+			reason: null,
+			checked_at: null,
+			newer: "2.0",
+			newer_note: null,
+		});
 	});
 });

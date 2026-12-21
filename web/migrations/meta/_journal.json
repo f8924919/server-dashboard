@@ -57,6 +57,13 @@
       "when": 1797753973617,
       "tag": "0007_snapshots_systemd",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797896902147,
+      "tag": "0008_image_tags",
+      "breakpoints": true
     }
   ]
 }

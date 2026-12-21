@@ -56,6 +56,7 @@ const lookups: Lookups = {
 	manifests: new Map([
 		[manifestKey(manifest.repo, manifest.digest, manifest.arch), manifest],
 	]),
+	tags: new Map(),
 };
 
 type State = "ok" | "failed" | "not_collected";

@@ -2,8 +2,20 @@
  * コンテナごとの更新の判定(docs/spec/ingest-api.md の「判定(読むとき)」)。保存はせず、API で読むときに行う。
  */
 import type { ContainerUpdate } from "../../shared/api";
-import type { CheckError, ImageCheck, ManifestPlatform } from "../db/schema";
-import { parseRef, type RefProblem, sameRepoDigests } from "./ref";
+import type {
+	CheckError,
+	ImageCheck,
+	ImageTag,
+	ManifestPlatform,
+	TagCheckError,
+} from "../db/schema";
+import {
+	type ParsedRef,
+	parseRef,
+	type RefProblem,
+	sameRepoDigests,
+} from "./ref";
+import { parseVersionTag } from "./version";
 
 /** タグの digest をこれより前に確かめたなら、確かめた時刻を添える。 */
 export const STALE_CHECK_MS = 24 * 60 * 60 * 1000;
@@ -26,6 +38,14 @@ export const ERROR_REASONS: Record<CheckError, string> = {
 	network: "レジストリに届かない",
 };
 
+const TAG_REASONS: Record<TagCheckError, string> = {
+	...ERROR_REASONS,
+	incomplete: "タグの一覧を読んでいる途中",
+};
+
+/** 新しい版のタグを、これより前にしか確かめられていなければ、未確認とする。 */
+export const STALE_TAGS_MS = 3 * 24 * 60 * 60 * 1000;
+
 export const checkKey = (ref: string, arch: string) => `${ref}\n${arch}`;
 export const manifestKey = (repo: string, digest: string, arch: string) =>
 	`${repo}\n${digest}\n${arch}`;
@@ -39,27 +59,66 @@ export type JudgeInput = {
 export type Lookups = {
 	checks: ReadonlyMap<string, ImageCheck>;
 	manifests: ReadonlyMap<string, ManifestPlatform>;
+	/** 正規化した参照 → 新しい版のタグ */
+	tags: ReadonlyMap<string, ImageTag>;
 };
+
+/** 同じタグの中での判定。新しい版のタグは judge で添える。 */
+type DigestResult = Omit<ContainerUpdate, "newer" | "newer_note">;
 
 function unknown(
 	reason: string,
 	checkedAt: string | null = null,
-): ContainerUpdate {
+): DigestResult {
 	return { status: "unknown", reason, checked_at: checkedAt };
 }
 
 export function judge(
 	item: JudgeInput,
 	arch: string,
-	{ checks, manifests }: Lookups,
+	lookups: Lookups,
 	now: Date,
 ): ContainerUpdate {
+	const none = { newer: null, newer_note: null };
 	const p = parseRef(item.image);
-	if (!p.ok) return unknown(REF_REASONS[p.problem]);
-	if (item.repo_digests.length === 0) return unknown("ローカルでビルド");
+	if (!p.ok) return { ...unknown(REF_REASONS[p.problem]), ...none };
+	if (item.repo_digests.length === 0)
+		return { ...unknown("ローカルでビルド"), ...none };
 	const local = sameRepoDigests(item.repo_digests, p.registry, p.repo);
-	if (local.size === 0) return unknown("取得元が違う");
+	if (local.size === 0) return { ...unknown("取得元が違う"), ...none };
 
+	const result = judgeDigest(item, p, local, arch, lookups, now);
+	if (!parseVersionTag(p.tag)) return { ...result, ...none };
+	const row = lookups.tags.get(p.ref);
+	if (!row) {
+		// 同じタグの確認ができていない間は、タグの一覧も調べない。その理由は result が示す。
+		const waiting = result.status === "latest" || result.status === "available";
+		return {
+			...result,
+			newer: null,
+			newer_note: waiting ? "確認待ち" : null,
+		};
+	}
+	return { ...result, newer: row.newer, newer_note: tagsNote(row, now) };
+}
+
+/** 一番新しい版を確かめられていない理由。確かめられていれば null。 */
+function tagsNote(row: ImageTag, now: Date): string | null {
+	if (!row.okAt || now.getTime() - Date.parse(row.okAt) > STALE_TAGS_MS) {
+		return row.error ? TAG_REASONS[row.error] : "確認が古い";
+	}
+	return row.comparable ? null : "比べられるタグが無い";
+}
+
+/** 同じタグの新しいイメージがあるか(仕様の「判定(読むとき)」の表の、「取得元が違う」より下)。 */
+function judgeDigest(
+	item: JudgeInput,
+	p: Extract<ParsedRef, { ok: true }>,
+	local: ReadonlySet<string>,
+	arch: string,
+	{ checks, manifests }: Lookups,
+	now: Date,
+): DigestResult {
 	const row = checks.get(checkKey(p.ref, arch));
 	const errorReason = row?.error ? ERROR_REASONS[row.error] : null;
 	if (!row?.headDigest || !row.headAt) {
@@ -71,7 +130,7 @@ export function judge(
 	const stale =
 		row.error !== null ||
 		now.getTime() - Date.parse(row.headAt) > STALE_CHECK_MS;
-	const result = (status: "latest" | "available"): ContainerUpdate => ({
+	const result = (status: "latest" | "available"): DigestResult => ({
 		status,
 		reason: stale && errorReason ? errorReason : null,
 		checked_at: stale ? row.headAt : null,

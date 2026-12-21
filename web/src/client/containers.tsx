@@ -62,8 +62,31 @@ export function ContainersLine({
 	);
 }
 
-/** 詳細の表の「更新」の欄。状態の色には、必ず記号と文字を添える。 */
+/** 詳細の表の「更新」の欄。新しい版のタグと、同じタグの判定を並べる。 */
 function UpdateCell({ update }: { update: ContainerUpdate }) {
+	return (
+		<>
+			{update.newer !== null && (
+				<div>
+					<span className="flag flag-warning">
+						<span aria-hidden="true">▲</span> 新しい版{" "}
+						<span className="mono">{update.newer}</span>
+					</span>
+				</div>
+			)}
+			<DigestStatus update={update} />
+			{update.newer_note !== null && (
+				<div className="muted">
+					{update.newer !== null ? "さらに新しい版" : "新しい版"}は未確認(
+					{update.newer_note})
+				</div>
+			)}
+		</>
+	);
+}
+
+/** 同じタグの中での判定。状態の色には、必ず記号と文字を添える。 */
+function DigestStatus({ update }: { update: ContainerUpdate }) {
 	// 確認が古いか、最後の確認が失敗したときだけ、時刻(と、判定不能でなければ失敗の理由)を添える。
 	const note =
 		update.status !== "unknown" && update.reason ? `、${update.reason}` : "";
@@ -88,7 +111,8 @@ function UpdateCell({ update }: { update: ContainerUpdate }) {
 			return (
 				<>
 					<span>
-						<span aria-hidden="true">✓</span> 最新
+						<span aria-hidden="true">✓</span>{" "}
+						{update.newer !== null ? "今のタグは最新" : "最新"}
 					</span>
 					{when}
 				</>
@@ -183,7 +207,8 @@ export function ContainersSection({
 					<p className="pkg-meta">
 						<span>
 							{data.count} 件(稼働 {data.running}、更新あり {data.updates})。
-							更新は、毎時レジストリと照らして判定します。
+							更新は、毎時レジストリと照らして判定します。新しい版のタグは、1 日
+							1 回ほど確かめます。
 						</span>
 					</p>
 					{data.items.length === 0 && (

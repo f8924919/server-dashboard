@@ -3,6 +3,7 @@ import type {
 	UpdateRow,
 	UpdatesResponse,
 } from "../../shared/api";
+import { hasUpdate } from "../../shared/updates";
 import {
 	byText,
 	loadEnabled,
@@ -63,7 +64,7 @@ export async function listUpdates(
 		}
 		const containers = readContainers(snap, lookups, now);
 		for (const c of containers.data?.items ?? []) {
-			if (c.update.status !== "available") continue;
+			if (!hasUpdate(c.update)) continue;
 			items.push({
 				...base,
 				failed: containers.state === "failed",
@@ -73,6 +74,8 @@ export async function listUpdates(
 						? `${c.compose_project} / ${c.compose_service}`
 						: c.name,
 				image: c.image,
+				image_changed: c.update.status === "available",
+				newer: c.update.newer,
 			});
 		}
 	}

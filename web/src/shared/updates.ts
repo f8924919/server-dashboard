@@ -1,4 +1,9 @@
-import type { ServerSummary, UpdateRow } from "./api";
+import type { ContainerUpdate, ServerSummary, UpdateRow } from "./api";
+
+/** 更新があるコンテナか。同じタグの新しいイメージか、より新しい版のタグがあれば数える。 */
+export function hasUpdate(u: ContainerUpdate): boolean {
+	return u.status === "available" || u.newer !== null;
+}
 
 /** 更新一覧の絞り込み。URL のクエリに持つ(docs/spec/screens.md の ③)。 */
 export type UpdatesFilter = {

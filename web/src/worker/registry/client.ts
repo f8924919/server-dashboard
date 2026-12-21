@@ -4,12 +4,14 @@
  * 外への要求は予算で数え、転送には従わず、本文の大きさと時間に上限を設ける。
  */
 import type { CheckError } from "../db/schema";
-import { DIGEST_RE, REGISTRIES, type Registry } from "./ref";
+import { DIGEST_RE, REGISTRIES, type Registry, TAG_RE } from "./ref";
 
 /** 1 つの要求の締め切り。 */
 export const REQUEST_TIMEOUT_MS = 10_000;
-/** 応答の本文の上限。manifest と index には足りる。 */
+/** 応答の本文の上限。manifest、index、タグの一覧の 1 ページには足りる。 */
 export const MAX_BODY_BYTES = 256 * 1024;
+/** タグの一覧の 1 ページの件数。ghcr.io は 1000 件までしか返さない。 */
+export const TAGS_PAGE = 2000;
 /** ログに出す 429 の本文の長さの上限(文字)。 */
 export const LOG_BODY_CHARS = 200;
 
@@ -102,6 +104,16 @@ async function readLimited(res: Response): Promise<string> {
 		off += c.byteLength;
 	}
 	return new TextDecoder().decode(all);
+}
+
+/** 応答の本文を JSON として読む。途中で切れた場合も含め、読めなければ RegistryError にする。 */
+async function readJson(res: Response, what: string): Promise<unknown> {
+	try {
+		return JSON.parse(await readLimited(res));
+	} catch (e) {
+		if (e instanceof RegistryError) throw e;
+		throw new RegistryError("http", `${what} を読めない`);
+	}
 }
 
 function statusError(status: number, what: string): RegistryError {
@@ -249,7 +261,6 @@ export class RegistryClient {
 
 	/**
 	 * `/v2/<repo>/manifests/<reference>` を読む。reference はタグか digest。
-	 * 401 なら challenge を覚えて token を取り、1 度だけやり直す。
 	 */
 	async manifest(
 		registry: Registry,
@@ -265,58 +276,108 @@ export class RegistryClient {
 		return res;
 	}
 
+	/**
+	 * `/v2/<repo>/<path>` に送り、200 の応答を返す。401 なら challenge を覚えて token を取り、
+	 * 1 度だけやり直す。ほかの状態は RegistryError にする。
+	 */
+	private async authorized(
+		registry: Registry,
+		repo: string,
+		path: string,
+		method: "GET" | "HEAD",
+		accept: Record<string, string>,
+		what: string,
+	): Promise<Response> {
+		const url = `https://${REGISTRIES[registry].api}/v2/${repo}/${path}`;
+		for (let attempt = 0; attempt < 2; attempt++) {
+			const headers = { ...accept };
+			const tok = await this.token(registry, repo);
+			if (tok) headers.Authorization = `Bearer ${tok}`;
+			const res = await this.send(this.request(url, method, headers));
+			if (res.status === 200) return res;
+			if (res.status === 401 && attempt === 0 && !tok) {
+				await res.body?.cancel();
+				const ch = parseChallenge(res.headers.get("WWW-Authenticate") ?? "");
+				if (!ch) throw statusError(401, what);
+				this.challenges.set(registry, ch);
+				continue;
+			}
+			if (res.status >= 300 && res.status < 400) {
+				await res.body?.cancel();
+				throw new RegistryError("http", `${what}: 転送(HTTP ${res.status})`);
+			}
+			if (res.status === 429) await log429(res, registry, `${what} ${method}`);
+			else await res.body?.cancel();
+			throw statusError(res.status, what);
+		}
+		throw statusError(401, what);
+	}
+
 	private async fetchManifest(
 		registry: Registry,
 		repo: string,
 		reference: string,
 		method: "GET" | "HEAD",
 	): Promise<ManifestResponse> {
-		const url = `https://${REGISTRIES[registry].api}/v2/${repo}/manifests/${reference}`;
-		for (let attempt = 0; attempt < 2; attempt++) {
-			const headers: Record<string, string> = { Accept: ACCEPT };
-			const tok = await this.token(registry, repo);
-			if (tok) headers.Authorization = `Bearer ${tok}`;
-			const res = await this.send(this.request(url, method, headers));
-			if (res.status === 401 && attempt === 0 && !tok) {
-				await res.body?.cancel();
-				const ch = parseChallenge(res.headers.get("WWW-Authenticate") ?? "");
-				if (!ch) throw statusError(401, "manifest");
-				this.challenges.set(registry, ch);
-				continue;
-			}
-			if (res.status >= 300 && res.status < 400) {
-				await res.body?.cancel();
-				throw new RegistryError("http", `manifest: 転送(HTTP ${res.status})`);
-			}
-			if (res.status !== 200) {
-				if (res.status === 429)
-					await log429(res, registry, `manifest ${method}`);
-				else await res.body?.cancel();
-				throw statusError(res.status, "manifest");
-			}
-			const mediaType = (res.headers.get("Content-Type") ?? "")
-				.split(";", 1)
-				.join("")
-				.trim();
-			let digest = res.headers.get("Docker-Content-Digest") ?? "";
-			let body: unknown;
-			if (method === "GET") {
-				try {
-					body = JSON.parse(await readLimited(res));
-				} catch (e) {
-					if (e instanceof RegistryError) throw e;
-					throw new RegistryError("http", "manifest を読めない");
-				}
-			} else {
-				await res.body?.cancel();
-			}
-			if (!digest && DIGEST_RE.test(reference)) digest = reference;
-			if (!DIGEST_RE.test(digest)) {
-				throw new RegistryError("http", "manifest の digest が無い");
-			}
-			return { digest, mediaType, body };
+		const res = await this.authorized(
+			registry,
+			repo,
+			`manifests/${reference}`,
+			method,
+			{ Accept: ACCEPT },
+			"manifest",
+		);
+		const mediaType = (res.headers.get("Content-Type") ?? "")
+			.split(";", 1)
+			.join("")
+			.trim();
+		let digest = res.headers.get("Docker-Content-Digest") ?? "";
+		let body: unknown;
+		if (method === "GET") {
+			body = await readJson(res, "manifest");
+		} else {
+			await res.body?.cancel();
 		}
-		throw statusError(401, "manifest");
+		if (!digest && DIGEST_RE.test(reference)) digest = reference;
+		if (!DIGEST_RE.test(digest)) {
+			throw new RegistryError("http", "manifest の digest が無い");
+		}
+		return { digest, mediaType, body };
+	}
+
+	/**
+	 * `/v2/<repo>/tags/list` の 1 ページを読む。last のタグの次から返る。
+	 * 続きの有無は Link の有無だけで見て、Link の URL には従わない(送り先を応答に決めさせない)。
+	 */
+	async tags(
+		registry: Registry,
+		repo: string,
+		last: string | null,
+	): Promise<{ tags: string[]; more: boolean }> {
+		const q = new URLSearchParams({ n: String(TAGS_PAGE) });
+		if (last !== null) q.set("last", last);
+		const res = await this.authorized(
+			registry,
+			repo,
+			`tags/list?${q}`,
+			"GET",
+			{},
+			"tags",
+		);
+		const more = /;\s*rel="?next"?/i.test(res.headers.get("Link") ?? "");
+		const body = await readJson(res, "tags");
+		const list =
+			body && typeof body === "object" && "tags" in body
+				? body.tags
+				: undefined;
+		// タグが無いときに null を返すレジストリがある。
+		if (list !== null && !Array.isArray(list)) {
+			throw new RegistryError("http", "tags の応答の形が違う");
+		}
+		const tags = (list ?? []).filter(
+			(t): t is string => typeof t === "string" && TAG_RE.test(t),
+		);
+		return { tags, more };
 	}
 
 	/** challenge が分かっていれば、token の分だけ匿名の HEAD を省ける。最大の回数の見積もりに使う。 */

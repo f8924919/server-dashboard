@@ -173,6 +173,30 @@ export const manifestPlatforms = sqliteTable(
 
 export type ManifestPlatform = typeof manifestPlatforms.$inferSelect;
 
+/** 新しい版のタグの確認の失敗の区分。incomplete は、一覧を読んでいる途中。 */
+export const TAG_CHECK_ERRORS = [...CHECK_ERRORS, "incomplete"] as const;
+export type TagCheckError = (typeof TAG_CHECK_ERRORS)[number];
+
+/** 版の形のタグの参照ごとの、より新しい版のタグ(docs/spec/ingest-api.md の「新しい版のタグ」)。Cron が書く。 */
+export const imageTags = sqliteTable("image_tags", {
+	/** 正規化した参照。image_checks の ref と同じ形。 */
+	ref: text("ref").primaryKey(),
+	/** 見つかった中で一番新しい版のタグ。無ければ NULL。 */
+	newer: text("newer"),
+	/** 今のタグのほかに、比べられるタグ(同じ形)があったか。 */
+	comparable: integer("comparable", { mode: "boolean" }).notNull(),
+	/** 次に一覧を読み始める位置(last に入れるタグ)。先頭からなら NULL。 */
+	cursor: text("cursor"),
+	/** 最後に、一覧を読み切った時刻。 */
+	okAt: text("ok_at"),
+	/** 最後に確かめた時刻(成否を問わない)。 */
+	checkedAt: text("checked_at").notNull(),
+	/** 最後の確認の失敗の区分。読み切ったら NULL。 */
+	error: text("error", { enum: TAG_CHECK_ERRORS }),
+});
+
+export type ImageTag = typeof imageTags.$inferSelect;
+
 export const AUDIT_ACTIONS = [
 	"server.create",
 	"server.update",

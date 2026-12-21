@@ -50,6 +50,10 @@ export type ContainerUpdate = {
 	reason: string | null;
 	/** 確認が古いか、最後の確認が失敗したときだけ、確かめた時刻。 */
 	checked_at: string | null;
+	/** 版を固定したタグより新しい版のタグ。status とは独立(同じタグが最新でも、あり得る)。 */
+	newer: string | null;
+	/** 一番新しい版を確かめられていない理由。確かめられたか、対象のタグでなければ null。 */
+	newer_note: string | null;
 };
 
 export type ContainerItem = {
@@ -76,7 +80,7 @@ export type ContainersData = {
 	received_at: string;
 	count: number;
 	running: number;
-	/** 更新ありのコンテナの数。 */
+	/** 更新があるコンテナの数(shared/updates.ts の hasUpdate)。 */
 	updates: number;
 	/** health が unhealthy のコンテナの数。 */
 	unhealthy: number;
@@ -204,6 +208,10 @@ export type UpdateRow =
 			/** 「プロジェクト / サービス」。Compose 外はコンテナ名。 */
 			name: string;
 			image: string;
+			/** 同じタグの中身が変わっている。 */
+			image_changed: boolean;
+			/** より新しい版のタグ。 */
+			newer: string | null;
 	  });
 
 export type UpdatesResponse = {

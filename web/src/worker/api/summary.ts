@@ -11,6 +11,7 @@ import type {
 	PackagesSummary,
 	SystemdSummary,
 } from "../../shared/api";
+import { hasUpdate } from "../../shared/updates";
 import { CONTAINER_HEALTH } from "../ingest/schema";
 import { judge, type Lookups } from "../registry/judge";
 import type { SnapshotRow } from "./servers";
@@ -125,7 +126,7 @@ export function summarizeContainers(
 		if (!isContainer(i)) return FAILED;
 		if (i.state === "running") running++;
 		if (i.health === "unhealthy") unhealthy++;
-		if (judge(i, row.arch, lookups, now).status === "available") updates++;
+		if (hasUpdate(judge(i, row.arch, lookups, now))) updates++;
 	}
 	return {
 		state: row.containersState === "ok" ? "ok" : "failed",
