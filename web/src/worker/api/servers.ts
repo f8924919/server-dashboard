@@ -28,6 +28,11 @@ import {
 	systemd as systemdSchema,
 } from "../ingest/schema";
 import { checkKey, judge, type Lookups, manifestKey } from "../registry/judge";
+import {
+	summarizeContainers,
+	summarizePackages,
+	summarizeSystemd,
+} from "./summary";
 
 /** 最終受信から送信間隔の 3 倍を超えたら Stale(docs/spec/requirements.md の R2)。 */
 export const STALE_AFTER_SEC = NEXT_INTERVAL_SEC * 3;
@@ -236,73 +241,60 @@ export async function loadLookups(d1: D1Database): Promise<Lookups> {
 	};
 }
 
-function toSnapshot(
+/** 一覧と詳細に共通の、スナップショットの値。 */
+function snapshotBase(row: SnapshotRow, latestAgent: string | null) {
+	const disks = parseArray<DiskUsage>(row.disks);
+	const errors = parseArray<CollectError>(row.errors);
+	const base: Omit<SnapshotSummary, "packages" | "containers" | "systemd"> = {
+		received_at: row.receivedAt,
+		collected_at: row.collectedAt,
+		agent_version: row.agentVersion,
+		agent_update: agentUpdate(row.agentVersion, latestAgent),
+		hostname: row.hostname,
+		os: row.os,
+		kernel: row.kernel,
+		arch: row.arch,
+		uptime_sec: row.uptimeSec,
+		reboot_required: row.rebootRequired,
+		cpu_percent: row.cpuPercent,
+		load: [row.load1, row.load5, row.load15],
+		mem_total_bytes: row.memTotalBytes,
+		mem_used_bytes: row.memUsedBytes,
+		disk_used_max_ratio: diskUsedMaxRatio(disks),
+		error_count: errors.length,
+	};
+	return { base, disks, errors };
+}
+
+/** 一覧の要約。保存した JSON は summary.ts の軽い読み方で読む。 */
+function toSummary(
+	row: SnapshotRow,
+	lookups: Lookups,
+	now: Date,
+	latestAgent: string | null,
+): SnapshotSummary {
+	return {
+		...snapshotBase(row, latestAgent).base,
+		packages: summarizePackages(row),
+		containers: summarizeContainers(row, lookups, now),
+		systemd: summarizeSystemd(row),
+	};
+}
+
+function toDetail(
 	row: SnapshotRow,
 	lookups: Lookups,
 	now: Date,
 	latestAgent: string | null,
 ) {
-	const disks = parseArray<DiskUsage>(row.disks);
-	const errors = parseArray<CollectError>(row.errors);
-	const packages = readPackages(row);
-	const containers = readContainers(row, lookups, now);
-	const systemd = readSystemd(row);
-	const summary: Omit<SnapshotSummary, "packages" | "containers" | "systemd"> =
-		{
-			received_at: row.receivedAt,
-			collected_at: row.collectedAt,
-			agent_version: row.agentVersion,
-			agent_update: agentUpdate(row.agentVersion, latestAgent),
-			hostname: row.hostname,
-			os: row.os,
-			kernel: row.kernel,
-			arch: row.arch,
-			uptime_sec: row.uptimeSec,
-			reboot_required: row.rebootRequired,
-			cpu_percent: row.cpuPercent,
-			load: [row.load1, row.load5, row.load15],
-			mem_total_bytes: row.memTotalBytes,
-			mem_used_bytes: row.memUsedBytes,
-			disk_used_max_ratio: diskUsedMaxRatio(disks),
-			error_count: errors.length,
-		};
-	const packagesSummary: SnapshotSummary["packages"] = {
-		state: packages.state,
-		data: packages.data && {
-			manager: packages.data.manager,
-			checked_at: packages.data.checked_at,
-			received_at: packages.data.received_at,
-			count: packages.data.count,
-			security_count: packages.data.security_count,
-		},
-	};
-	const containersSummary: SnapshotSummary["containers"] = {
-		state: containers.state,
-		data: containers.data && {
-			runtime: containers.data.runtime,
-			supported: containers.data.supported,
-			received_at: containers.data.received_at,
-			count: containers.data.count,
-			running: containers.data.running,
-			updates: containers.data.updates,
-			unhealthy: containers.data.unhealthy,
-		},
-	};
-	const systemdSummary: SnapshotSummary["systemd"] = {
-		state: systemd.state,
-		data: systemd.data && {
-			received_at: systemd.data.received_at,
-			failed_count: systemd.data.failed_count,
-		},
-	};
+	const { base, disks, errors } = snapshotBase(row, latestAgent);
 	return {
-		summary: {
-			...summary,
-			packages: packagesSummary,
-			containers: containersSummary,
-			systemd: systemdSummary,
-		},
-		detail: { ...summary, disks, errors, packages, containers, systemd },
+		...base,
+		disks,
+		errors,
+		packages: readPackages(row),
+		containers: readContainers(row, lookups, now),
+		systemd: readSystemd(row),
 	};
 }
 
@@ -335,7 +327,7 @@ export async function listServers(
 		id: s.id,
 		display_name: s.displayName,
 		status: statusOf(snap?.receivedAt ?? null, now),
-		snapshot: snap ? toSnapshot(snap, lookups, now, latest).summary : null,
+		snapshot: snap ? toSummary(snap, lookups, now, latest) : null,
 	}));
 	list.sort(compareServers);
 	return {
@@ -361,7 +353,7 @@ export async function getServer(
 
 	const release = await loadAgentRelease(d1);
 	const snap = row.snapshots
-		? toSnapshot(
+		? toDetail(
 				row.snapshots,
 				await loadLookups(d1),
 				now,
@@ -376,7 +368,7 @@ export async function getServer(
 			id: row.servers.id,
 			display_name: row.servers.displayName,
 			status: statusOf(row.snapshots?.receivedAt ?? null, now),
-			snapshot: snap ? snap.detail : null,
+			snapshot: snap,
 		},
 	};
 }
