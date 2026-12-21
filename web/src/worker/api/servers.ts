@@ -27,7 +27,6 @@ import {
 	packages as packagesSchema,
 	systemd as systemdSchema,
 } from "../ingest/schema";
-import { probeListSize } from "../probe";
 import { checkKey, judge, type Lookups, manifestKey } from "../registry/judge";
 import {
 	summarizeContainers,
@@ -323,7 +322,6 @@ export async function listServers(
 		loadAgentRelease(d1),
 	]);
 	const latest = release?.version ?? null;
-	probeListSize(rows); // 一時的な計測(probe.ts)
 
 	const list: ServerSummary[] = rows.map(({ servers: s, snapshots: snap }) => ({
 		id: s.id,
