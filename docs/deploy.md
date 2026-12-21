@@ -99,6 +99,43 @@ GitHub の Environment `production` の Secret を直し、Actions の「Deploy�
 
 任意の Secret(`DOCKERHUB_USERNAME` と `DOCKERHUB_TOKEN`)は、Environment から消しても Worker には残る(wrangler は渡さなかった Secret を消さない)。やめるときは、Environment から 2 つとも消し、Workers & Pages の `server-dashboard` の Settings の Variables and Secrets で、2 つとも消す。
 
+## クレデンシャルを作り直すとき
+
+期限のあるもの(作るときに期限を付けたもの)は、切れる前に作り直す。期限は、Service Token は Zero Trust の Access の Service Auth の一覧、API Token は API Tokens の一覧で見られる。期限を付けたら、切れる前に思い出せるよう、予定表などに控える。
+
+| クレデンシャル | 切れたときに起きること |
+|---|---|
+| サーバーの Service Token | そのサーバーの送信が Access に拒否され(エージェントのログに `HTTP 302`)、15 分後にダッシュボードで Stale になる |
+| `CLOUDFLARE_API_TOKEN` | デプロイの workflow が失敗する。動いている Worker は止まらない |
+| `DOCKERHUB_TOKEN` | docker.io の照合が匿名に戻る(Observability に「レジストリがログインを拒んだ」) |
+
+### サーバーの Service Token
+
+ダッシュボードは 1 つのサーバーに 1 つの Client ID を対応付けるので、手順 3 と 4 の間は送信が拒否される。3 と 4 を続けて行えば、Stale(15 分)にはならない。
+
+1. Access の Service Auth の Service Tokens で、新しい Token を作る(名前の例 `server-dashboard-<サーバー>-<年>`)。Client ID と Client Secret を控える。
+2. Access のアプリの Service Auth のポリシーに、新しい Token を足す(古い Token はまだ外さない)。
+3. ダッシュボードの設定の画面で、そのサーバーの Client ID を新しいものに変える(記録は同じサーバーに続く)。
+4. サーバーで `/etc/server-agent/config.json` の `client_id` と `client_secret` を新しいものに書き換え、送れることを確かめる(権限は 0600 のまま)。
+
+   ```bash
+   systemctl start server-agent.service && journalctl -u server-agent.service -n 5 --no-pager
+   ```
+
+   `送信した` と出ればよい。`HTTP 403: {"error":"forbidden"}` なら 3 の Client ID、`HTTP 302` なら 2 のポリシーか 4 の Client Secret を確かめる。
+5. 古い Token をポリシーから外し、Token を削除する。
+
+### `CLOUDFLARE_API_TOKEN`
+
+1. API Tokens で、今の Token と同じ権限(手順 1-6)の Token を作る。今の Token の「Roll」で値だけを作り直してもよい(その時点で古い値は使えなくなるので、2 と 3 をすぐ続ける)。
+2. GitHub の Environment `production` の `CLOUDFLARE_API_TOKEN` を新しい値にする。
+3. Actions の「Deploy」を Run workflow で動かし、成功することを確かめる。
+4. 新しく作った場合は、古い Token を削除する。
+
+### `DOCKERHUB_TOKEN`
+
+「Docker Hub にログインする」の 1 で新しい token を作り、2 の `DOCKERHUB_TOKEN` を差し替えて、3 と 4 で確かめる。確かめた後に、Docker Hub で古い token を削除する。
+
 ## Docker Hub にログインする
 
 Docker Hub は、匿名の回数を IP ごとに数える。Workers の外向きの IP はほかの利用者と共有されるので、こちらの要求が少なくても回数制限(429)になることがある。アカウントでログインすると、アカウントごとに数えられる。
