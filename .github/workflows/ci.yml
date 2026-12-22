@@ -73,6 +73,8 @@ jobs:
           version: v2.16.0
           working-directory: agent
       - run: go test ./...
+        env:
+          REQUIRE_LAST: "1"
 
   # パッケージ(.rpm、.deb)を作り、コンテナの中で入れる・上げる・入れ直す・外すを確かめる(agent/packaging/test/)。
   # 版 A と B を別々に作り、更新で timer を無効にしないこと、削除で無効にすることを、記録するだけの systemctl で確かめる。
@@ -134,6 +136,8 @@ jobs:
       # wtmp の記録の形などは arch で違うので、arm64 でもテストを通す(amd64 は agent のジョブ)。
       - name: Go tests (arm64)
         if: matrix.arch == 'arm64'
+        env:
+          REQUIRE_LAST: "1"
         run: go test ./...
       # 実行機に直接入れるので、最後に行う。
       - name: Run under the shipped systemd unit
