@@ -47,7 +47,8 @@ jobs:
         run: pnpm deploy:dry-run
 
   agent:
-    runs-on: ubuntu-latest
+    # wtmp の読み方を last と突き合わせるテストがある。26.04 の実行機には last が無い。
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: agent
