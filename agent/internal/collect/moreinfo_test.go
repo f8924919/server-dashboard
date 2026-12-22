@@ -335,8 +335,9 @@ func TestLoginsReadsTailOnly(t *testing.T) {
 func TestWtmpLayoutAgreesWithLast(t *testing.T) {
 	bin, err := exec.LookPath("last")
 	if err != nil {
-		if os.Getenv("CI") != "" {
-			t.Fatal("CI に last が無い")
+		// CI のテストのジョブは REQUIRE_LAST で必須にする。リリースのジョブなど、last の無い所では飛ばす。
+		if os.Getenv("REQUIRE_LAST") != "" {
+			t.Fatal("REQUIRE_LAST があるのに last が無い")
 		}
 		t.Skip("last が無い")
 	}
