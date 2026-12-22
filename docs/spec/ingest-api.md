@@ -29,15 +29,19 @@ Content-Type: application/json
     "kernel": "6.8.0-49-generic",
     "arch": "amd64",
     "uptime_sec": 2764800,
-    "reboot_required": true
+    "reboot_required": true,
+    "clock_synced": true,
+    "auto_updates": { "mode": "apply", "scope": "security" }
   },
   "resources": {
     "cpu_percent": 12.5,
     "load": [0.31, 0.42, 0.40],
     "mem_total_bytes": 8589934592,
     "mem_used_bytes": 5239606476,
+    "swap_total_bytes": 4294963200,
+    "swap_used_bytes": 1060864,
     "disks": [
-      { "mount": "/", "total_bytes": 107374182400, "used_bytes": 51539607552 }
+      { "mount": "/", "total_bytes": 107374182400, "used_bytes": 51539607552, "inodes_total": 16384000, "inodes_used": 547323 }
     ]
   },
   "packages": {
@@ -69,12 +73,27 @@ Content-Type: application/json
     "failed": [
       { "unit": "backup.service", "load": "loaded", "description": "Nightly backup" }
     ]
+  },
+  "logins": {
+    "from_included": true,
+    "items": [
+      { "user": "alice", "at": "2026-12-17T01:23:45Z", "tty": "pts/0", "from": "192.0.2.10" }
+    ]
+  },
+  "network": {
+    "interfaces": [
+      {
+        "name": "eth0", "state": "up", "addresses": ["192.0.2.1/24", "2001:db8::1/64"],
+        "rx_bytes": 123456789, "tx_bytes": 98765432,
+        "rx_errors": 0, "tx_errors": 0, "rx_dropped": 33, "tx_dropped": 0
+      }
+    ]
   }
 }
 ```
 
 - `host` と `resources` は必須。エージェントは、これらを集められなければ送らずに失敗で終わる(サーバーは Stale に見える)。
-- `packages`、`containers`、`systemd` は、**省略**と **`null`** を区別する。
+- `packages`、`containers`、`systemd`、`logins`、`network` は、**省略**と **`null`** を区別する。
   - 省略: そのエージェントが集めない(古い版など)。Worker は、その回の受信を「未収集」として記録する。以前の受信で値があっても、それを最新として扱わない(古い値が今の状態に見えないように)。
   - `null`: 集めようとして失敗した。`errors` に理由を入れる(例: `[{"source": "docker", "message": "permission denied"}]`)。Worker は前回の値を消さず、「取得失敗」として扱う。
 - `errors` は省略できる。`{ "source", "message" }` の配列。エージェントが値を上限に収めるために切り詰めたときも、ここに書く。
@@ -97,6 +116,22 @@ Content-Type: application/json
 - 知らない項目は無視する(エージェントが先に新しくなっても受け付けられるように)。
 - `systemd.failed` は、system の unit のうち、状態(ACTIVE)が `failed` のもの。`LC_ALL=C systemctl list-units --state=failed --all --output=json --no-pager` で取り、`active` が `failed` の要素だけを採る。`unit` は unit の名前、`load` は LOAD の状態(`loaded`、`not-found` など。`not-found` は unit のファイルが消えている)、`description` は説明(無ければ空文字列)。締め切りは 10 秒で、失敗や締め切りなら `systemd: null` と `errors`(`source` は `systemd`)。`/run/systemd/system` が無い(systemd で動いていない)なら `systemd` を省略する。0.1.1 で足した項目。
   - timer で動く unit は、起動された `.service` が failed として出る(timer 自体は failed にならない)。`Restart=` で再起動を繰り返している unit は failed にならないので、出ない。ユーザーの unit(`systemctl --user`)は含めない。
+- 次は 0.2.0 で足した項目。古いエージェントは送らない。Worker は、`host`、`resources` の中の項目の省略を `null`(不明)と同じに扱う。
+  - `swap_total_bytes`、`swap_used_bytes`: `/proc/meminfo` の `SwapTotal` と、`SwapTotal` − `SwapFree`。スワップが無ければどちらも 0。読めなければ `null`。
+  - `disks[].inodes_total`、`inodes_used`: statfs の `f_files` と、`f_files` − `f_ffree`。総数が 0 のファイルシステム(vfat、btrfs)では、どちらも `null`。
+  - `clock_synced`: カーネルの時計が同期しているか。`adjtimex` を読むだけで呼び、`maxerror` が 16 秒より小さければ `true`(`timedatectl` の `NTPSynchronized` と同じ判定)。失敗なら `null`。
+  - `auto_updates`: OS のパッケージの自動更新の設定。`mode` は `apply`(自動で入れる)、`download`(取るだけ)、`off`。`scope` は `security`、`all`、`null`(分からないか、`mode` が `off`)。設定だけを見て、実際に成功しているかは見ない。設定の `package_manager` が `none` なら省略する。読めなければ `null` と `errors`(`source` は `auto_updates`)。
+    - timer が有効か: `/etc/systemd/system/timers.target.wants/` に、その timer のリンクがあり、`/etc/systemd/system/<timer>` が `/dev/null` へのリンク(mask)でない。
+    - apt: `LC_ALL=C apt-config dump`(締め切り 5 秒)で読む。`apt-daily-upgrade.timer` が有効で、`APT::Periodic::Enable` が `0` でなく、`APT::Periodic::Unattended-Upgrade` が無効(無いか、`0` か空)でなく、`/usr/bin/unattended-upgrade` があれば `apply`。そうでなく、`apt-daily.timer` が有効で、`Enable` が `0` でなく、`APT::Periodic::Download-Upgradeable-Packages` が無効でなければ `download`。ほかは `off`。
+    - apt の `scope`: `Unattended-Upgrade::Origins-Pattern` に値があれば `null`。`Allowed-Origins` のどれかが `-updates` で終われば `all`。すべてが `${distro_id}:${distro_codename}` か `-security` で終わるものなら `security`(Ubuntu の既定。基本の配布元は、リリースの後に更新が入らない)。ほかは `null`。`download` のときは `all`。
+    - dnf: `dnf-automatic-install.timer` が有効なら `apply`。`dnf-automatic.timer` が有効なら `/etc/dnf/automatic.conf` に従い、`apply_updates` が真なら `apply`、`download_updates` が真なら `download`、ほかは `off`。`dnf-automatic-download.timer` が有効なら `download`。どれでもなければ `off`(`dnf-automatic` が入っていない場合を含む)。複数が有効なら、強い方(`apply`、`download`、`off` の順)。`scope` は、`upgrade_type` が `security` なら `security`、`default` か指定が無ければ `all`。
+  - `logins`: 直近のログイン 5 件。新しい順。`/var/log/wtmp` のバイナリの記録(amd64 は 1 件 384 バイト、arm64 は 400 バイト)のうち、`USER_PROCESS` のものを後ろから読む。足りなければ、回転した直前の 1 つ(`wtmp.1` か `wtmp-<日付>`。圧縮したものは読まない)も読む。`user`、`tty` は記録のまま、`from` は記録の接続元(無ければ `null`)、`at` は記録の時刻。
+    - 端末を開かない ssh(scp、コマンドだけの実行)や、`sudo`、`su` は、この記録に残らないので出ない。記録は root なら消せるので、侵入の検知には頼れない。
+    - 設定の `logins` で選ぶ: `full`(既定)、`no_source`(`from` をすべて `null` にし、`from_included` を `false` にする)、`none`(`logins` を省略する)。
+    - `/var/log/wtmp` が無ければ省略する。大きさが 1 件の倍数でないなど、読めなければ `null` と `errors`(`source` は `logins`)。
+  - `network`: ネットワークのインターフェース。`/sys/class/net/<名前>/device` があるもの(物理か、VM に割り当てられたもの)と、既定の経路(IPv4、IPv6)に使われているものだけ。Docker の bridge や veth は含めない。`state` は `operstate`。`addresses` は CIDR の形で、リンクローカルを除く。`rx_*`、`tx_*` は起動からの累計(`statistics/`)。読めなければ `null` と `errors`(`source` は `network`)。
+    - IP アドレスを読むには、カーネルに netlink で問い合わせる。そのため unit の `RestrictAddressFamilies` に `AF_NETLINK` を足す。
+- 通信量の平均は Worker が計算する。前回集められた `network` と今回の、累計の差を `uptime_sec` の差で割り、保存する値に添える(`rx_bytes_per_sec`、`tx_bytes_per_sec`)。エラーの増えた数(`errors_delta`。受信と送信の合計)も、同じ 2 回の差。`network` の取得に失敗した回を挟んでも食い違わないように、集めたときの `uptime_sec` を `network` と一緒に保存し、受信時刻は `network` を集めた受信のものを使う。次のどれかなら `null`: 前回の値(同じ名前のインターフェース)が無い、`uptime_sec` が増えていない、`uptime_sec` の差と Worker の受信時刻の差が 60 秒を超えて違う(間に再起動か、VM の巻き戻しがあった)、累計のどれかが減った。payload にこれらの項目があっても使わない。
 - `disks` は、ローカルのブロックデバイスのファイルシステムだけ。NFS などのネットワークのファイルシステムは含めない(相手が止まったときに固まらないため)。
 
 ## 検証(Worker)
@@ -113,14 +148,15 @@ Content-Type: application/json
 
 | 項目 | 制限 |
 |---|---|
-| 文字列 | `agent_version` 64、`hostname` 253、`os`・`kernel` 256、`arch` 32、`mount` 1024、`errors[].source` 32、`errors[].message` 512、`systemd.failed[].unit`・`description` 256、`load` 32、そのほか 512 文字まで |
+| 文字列 | `agent_version` 64、`hostname` 253、`os`・`kernel` 256、`arch` 32、`mount` 1024、`errors[].source` 32、`errors[].message` 512、`systemd.failed[].unit`・`description` 256、`load` 32、`logins.items[].user`・`tty` 64、`from` 256、`network.interfaces[].name` 32、`state` 32、`addresses[]` 64、そのほか 512 文字まで |
 | 時刻 | RFC 3339 |
 | `cpu_percent` | 0〜100 の有限の数 |
 | `load` | 0 以上の有限の数を 3 つ |
 | バイト、`uptime_sec` | 0 以上の安全な整数(2^53 − 1 まで) |
-| 件数 | `disks` 64、`errors` 20、`upgradable` 2000、`containers.items` 500、`repo_digests` 16、`systemd.failed` 100 |
+| 件数 | `disks` 64、`errors` 20、`upgradable` 2000、`containers.items` 500、`repo_digests` 16、`systemd.failed` 100、`logins.items` 5、`network.interfaces` 16、`addresses` 16 |
 | `health` | `starting`、`healthy`、`unhealthy`、`null` |
 | `restart_count` | 0 以上の安全な整数 |
+| `auto_updates.mode`、`scope` | `apply`・`download`・`off`、`security`・`all`・`null` |
 
 エージェントは、送る前に同じ制限に収める(件数は切り詰め、文字列は切り、`errors` に書く)。本文全体の 256 KiB にも収める。超えるときは、一覧の後ろを次の順に減らす(`packages` と `containers` の有無と無関係に)。`upgradable` のセキュリティでないもの、停止中のコンテナ、`upgradable` のセキュリティが不明のもの、稼働中のコンテナ、`upgradable` のセキュリティのもの、`systemd.failed`。`systemd.failed` は普通は数 KB だが、最悪(100 件、各 256 文字の名前と説明がすべて 6 バイトのエスケープ)では約 300 KB になり、それだけで上限を超えうるので、最後の段で減らす。`containers.items` の件数を 500 に切り詰めるときも、稼働中を先に残す。1 つの項目のために本文全体が拒否され、サーバーが Stale に見え続けることを避けるため。
 
