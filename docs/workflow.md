@@ -19,7 +19,7 @@ Claude Code と、`CLAUDE.md` と `docs/quality.md` の方針で進める(claude
 - Actions の権限は、既定を読み取りだけにする。フォークからの PR に Secrets を渡さない(`pull_request_target` を使わない)。
 - 本番のデプロイ用に Environment `production` を作り、Cloudflare の API Token などの Secret はそこに置く。デプロイできるブランチを `main` に絞る(`docs/deploy.md`)。
 
-## CI(GitHub Actions、予定)
+## CI(GitHub Actions)
 
 PR と `main` への push で動かす。
 
@@ -27,9 +27,10 @@ PR と `main` への push で動かす。
 |---|---|
 | web | Biome、tsc、Vitest(workerd とローカルの D1)、`vite build`、`wrangler deploy --dry-run` |
 | agent | gofmt の確認、go vet、golangci-lint、go test |
-| contract | `fixtures/ingest/` の例を、Worker と agent の両方のテストで読む(上の 2 つに含める) |
+| agent-packages | amd64 と arm64 で、パッケージを作り、入れる・上げる・外すを確かめ、出荷する systemd の unit の制限の下で動かす |
+| contract | `fixtures/ingest/` の例を、Worker と agent の両方のテストで読む(独立したジョブではなく、web と agent に含める) |
 
-実際のコマンドは、雛形を作って動かしてから `docs/quality.md` の「確認コマンド」に書く。
+実際のコマンドと、CI では確かめられないものは、`docs/quality.md` の「確認コマンド」にある。
 
 ## デプロイ
 
@@ -71,16 +72,14 @@ PR と `main` への push で動かす。
 - エージェントは semver。互換のない変更は、`schema_version` を上げたときに限る。
 - リリースノートは、GitHub Releases の自動生成を使う。
 
-## 進める順(予定)
+## fixture の作り方
 
-1. 雛形: `web/`(Hono、React、D1、テスト、Biome)と `agent/`(Go、golangci-lint)、CI。確認コマンドを `docs/quality.md` に書く。
-2. 認証: Access の JWT の検証と、Service Token とサーバーの対応付け。
-3. 取り込み API とエージェント(host、resources)。
-4. ダッシュボードとサーバー詳細。パッケージとコンテナの表示は、Worker が保存を始める手順 5 で足す。
-5. パッケージとコンテナの収集、レジストリの照合、更新一覧。PR を 3 つに分ける: 5a パッケージ(収集、保存、表示)、5b コンテナ(収集、保存、表示)、5c レジストリの照合と更新一覧。それぞれ実機で確かめてから次へ進む。以前は送っていた packages や containers を省略する版に戻ったときは、「未収集」と表示する(決定済み。`docs/spec/ingest-api.md`)。
-6. 設定画面(サーバーの登録)。
-7. Cloudflare の設定(Access のアプリとポリシー、ドメイン)、デプロイの自動化。
-8. 実サーバーへの導入: AlmaLinux と VPS で試し、Ubuntu に広げる。
-9. MVP の後: Podman への対応(AlmaLinux)。
+エージェントが読む OS のコマンドの出力は、実機のものをテストの fixture にする。fixture にする前に、ホスト名、IP、イメージ名など環境固有の値を置き換える(パブリックリポジトリのため)。
 
-エージェントは早い段階で実機で動かし、実際の出力をテストの fixture にする。ホストと dnf は AlmaLinux、Docker Compose は VPS で取る。fixture にする前に、ホスト名、IP、イメージ名など環境固有の値を置き換える(パブリックリポジトリのため)。
+## まだ作っていないもの
+
+最初に決めた範囲(MVP)は、作り終えて本番で動いている。後に回したもの:
+
+- Podman への対応(AlmaLinux)
+- OS のサポート期限の表示
+- 待ち受けているポートの表示
