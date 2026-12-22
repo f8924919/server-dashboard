@@ -24,6 +24,17 @@ const (
 	MaxUnit            = 256
 	MaxUnitLoad        = 32
 	MaxUnitDescription = 256
+	// 直近のログイン(logins)の上限。
+	MaxLogins    = 5
+	MaxLoginUser = 64
+	MaxLoginTTY  = 64
+	MaxLoginFrom = 256
+	// ネットワーク(network)の上限。
+	MaxInterfaces     = 16
+	MaxAddresses      = 16
+	MaxInterfaceName  = 32
+	MaxInterfaceState = 32
+	MaxAddress        = 64
 	// MaxTimestamp は、時刻の文字列の上限。
 	MaxTimestamp = 64
 
@@ -79,6 +90,17 @@ func clampUint(v uint64) uint64 {
 	return v
 }
 
+func clampPtr(v *uint64) {
+	if v != nil {
+		*v = clampUint(*v)
+	}
+}
+
+// counters は、累計の項目すべて。
+func (f *Interface) counters() []*uint64 {
+	return []*uint64{&f.RxBytes, &f.TxBytes, &f.RxErrors, &f.TxErrors, &f.RxDropped, &f.TxDropped}
+}
+
 // Sanitize は、送る前に payload を Worker の制限に収める。収めるために変えた項目は Errors に書く。
 // 1 つの項目のために本文全体が拒否され、サーバーが Stale に見え続けることを避けるため。
 func Sanitize(p *Payload) {
@@ -126,6 +148,56 @@ func Sanitize(p *Payload) {
 		str(fmt.Sprintf("disks[%d].mount", i), &d.Mount, MaxMount)
 		d.TotalBytes = clampUint(d.TotalBytes)
 		d.UsedBytes = clampUint(d.UsedBytes)
+		clampPtr(d.InodesTotal)
+		clampPtr(d.InodesUsed)
+	}
+	clampPtr(p.Resources.SwapTotalBytes)
+	clampPtr(p.Resources.SwapUsedBytes)
+
+	if lg := p.Logins.Value; p.Logins.Present && lg != nil {
+		if lg.Items == nil {
+			lg.Items = []Login{}
+		}
+		if n := len(lg.Items); n > MaxLogins {
+			lg.Items = lg.Items[:MaxLogins]
+			note("logins", "ログインが %d 件あったので、先頭の %d 件だけを送る", n, MaxLogins)
+		}
+		for i := range lg.Items {
+			l := &lg.Items[i]
+			str(fmt.Sprintf("logins[%d].user", i), &l.User, MaxLoginUser)
+			str(fmt.Sprintf("logins[%d].tty", i), &l.TTY, MaxLoginTTY)
+			if l.From != nil {
+				str(fmt.Sprintf("logins[%d].from", i), l.From, MaxLoginFrom)
+			}
+		}
+	}
+
+	if nw := p.Network.Value; p.Network.Present && nw != nil {
+		if nw.Interfaces == nil {
+			nw.Interfaces = []Interface{}
+		}
+		if n := len(nw.Interfaces); n > MaxInterfaces {
+			nw.Interfaces = nw.Interfaces[:MaxInterfaces]
+			note("network", "インターフェースが %d 個あったので、既定の経路のものを先に %d 個だけを送る", n, MaxInterfaces)
+		}
+		for i := range nw.Interfaces {
+			f := &nw.Interfaces[i]
+			str(fmt.Sprintf("interfaces[%d].name", i), &f.Name, MaxInterfaceName)
+			str(fmt.Sprintf("interfaces[%d].state", i), &f.State, MaxInterfaceState)
+			if f.Addresses == nil {
+				f.Addresses = []string{}
+			}
+			if n := len(f.Addresses); n > MaxAddresses {
+				f.Addresses = f.Addresses[:MaxAddresses]
+				note("network", "%s の IP アドレスが %d 個あったので、先頭の %d 個だけを送る", f.Name, n, MaxAddresses)
+			}
+			for j := range f.Addresses {
+				str(fmt.Sprintf("interfaces[%d].addresses[%d]", i, j), &f.Addresses[j], MaxAddress)
+			}
+			for _, c := range f.counters() {
+				*c = clampUint(*c)
+			}
+		}
 	}
 
 	pk := p.Packages.Value
@@ -364,6 +436,8 @@ func fitBody(p *Payload, pk *Packages, ct *Containers, sd *Systemd, size int, no
 	}
 }
 
+func tooBig(v *uint64) bool { return v != nil && *v > MaxSafeInteger }
+
 // validHealth は、Worker が受け付ける health の値かを見る。
 func validHealth(s string) bool {
 	switch s {
@@ -418,6 +492,65 @@ func Validate(p *Payload) error {
 		strMax(fmt.Sprintf("disks[%d].mount", i), d.Mount, MaxMount)
 		if d.TotalBytes > MaxSafeInteger || d.UsedBytes > MaxSafeInteger {
 			bad("disks[%d] のバイトが大きすぎる", i)
+		}
+		if tooBig(d.InodesTotal) || tooBig(d.InodesUsed) {
+			bad("disks[%d] の inode が大きすぎる", i)
+		}
+	}
+	if tooBig(p.Resources.SwapTotalBytes) || tooBig(p.Resources.SwapUsedBytes) {
+		bad("スワップのバイトが大きすぎる")
+	}
+	if au := p.Host.AutoUpdates.Value; p.Host.AutoUpdates.Present && au != nil {
+		if au.Mode != "apply" && au.Mode != "download" && au.Mode != "off" {
+			bad("auto_updates.mode が未知: %q", au.Mode)
+		}
+		if au.Scope != nil && *au.Scope != "security" && *au.Scope != "all" {
+			bad("auto_updates.scope が未知: %q", *au.Scope)
+		}
+	}
+	if lg := p.Logins.Value; p.Logins.Present && lg != nil {
+		if lg.Items == nil {
+			bad("logins.items が null")
+		}
+		if len(lg.Items) > MaxLogins {
+			bad("logins.items が %d 件を超える", MaxLogins)
+		}
+		for i, l := range lg.Items {
+			strMax(fmt.Sprintf("logins[%d].user", i), l.User, MaxLoginUser)
+			strMax(fmt.Sprintf("logins[%d].tty", i), l.TTY, MaxLoginTTY)
+			if l.From != nil {
+				strMax(fmt.Sprintf("logins[%d].from", i), *l.From, MaxLoginFrom)
+			}
+			if len(l.At) > MaxTimestamp || !isTimestamp(l.At) {
+				bad("logins[%d].at が時刻でない", i)
+			}
+		}
+	}
+	if nw := p.Network.Value; p.Network.Present && nw != nil {
+		if nw.Interfaces == nil {
+			bad("network.interfaces が null")
+		}
+		if len(nw.Interfaces) > MaxInterfaces {
+			bad("network.interfaces が %d 個を超える", MaxInterfaces)
+		}
+		for i := range nw.Interfaces {
+			f := &nw.Interfaces[i]
+			strMax(fmt.Sprintf("interfaces[%d].name", i), f.Name, MaxInterfaceName)
+			strMax(fmt.Sprintf("interfaces[%d].state", i), f.State, MaxInterfaceState)
+			if f.Addresses == nil {
+				bad("interfaces[%d].addresses が null", i)
+			}
+			if len(f.Addresses) > MaxAddresses {
+				bad("interfaces[%d].addresses が %d 個を超える", i, MaxAddresses)
+			}
+			for j, a := range f.Addresses {
+				strMax(fmt.Sprintf("interfaces[%d].addresses[%d]", i, j), a, MaxAddress)
+			}
+			for _, c := range f.counters() {
+				if *c > MaxSafeInteger {
+					bad("interfaces[%d] の累計が大きすぎる", i)
+				}
+			}
 		}
 	}
 	if len(p.Errors) > MaxErrors {

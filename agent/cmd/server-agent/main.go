@@ -84,17 +84,56 @@ func collectSystemd(ctx context.Context, sys collect.System) (payload.SystemdFie
 	return payload.SystemdField{Present: true, Value: sd}, nil
 }
 
+// collectAutoUpdates は、OS のパッケージの自動更新の設定を集める。package_manager が none なら省略する。
+func collectAutoUpdates(ctx context.Context, sys collect.System, manager string) (payload.AutoUpdatesField, []payload.CollectError) {
+	if manager == "none" {
+		return payload.AutoUpdatesField{}, nil
+	}
+	au, err := collect.AutoUpdates(ctx, sys, manager)
+	if err != nil {
+		return payload.AutoUpdatesField{Present: true}, []payload.CollectError{{Source: "auto_updates", Message: err.Error()}}
+	}
+	return payload.AutoUpdatesField{Present: true, Value: au}, nil
+}
+
+// collectLogins は、設定に従って直近のログインを集める。none か、wtmp が無ければ省略する。
+func collectLogins(sys collect.System, setting string) (payload.LoginsField, []payload.CollectError) {
+	if setting == config.LoginsNone {
+		return payload.LoginsField{}, nil
+	}
+	lg, err := collect.Logins(sys, setting != config.LoginsNoSource)
+	if errors.Is(err, collect.ErrNoWtmp) {
+		return payload.LoginsField{}, nil
+	}
+	if err != nil {
+		return payload.LoginsField{Present: true}, []payload.CollectError{{Source: "logins", Message: err.Error()}}
+	}
+	return payload.LoginsField{Present: true, Value: lg}, nil
+}
+
+// sections は、host と resources と network のほかに集める項目。どれも省略と取得失敗があり得る。
+type sections struct {
+	autoUpdates payload.AutoUpdatesField
+	packages    payload.PackagesField
+	containers  payload.ContainersField
+	systemd     payload.SystemdField
+	logins      payload.LoginsField
+}
+
 // build は、集めた値から payload を作る。
-func build(r collect.Result, packages payload.PackagesField, containers payload.ContainersField, systemd payload.SystemdField, now time.Time) payload.Payload {
+func build(r collect.Result, s sections, now time.Time) payload.Payload {
+	r.Host.AutoUpdates = s.autoUpdates
 	p := payload.Payload{
 		SchemaVersion: payload.SchemaVersion,
 		AgentVersion:  version.String(),
 		CollectedAt:   now.UTC().Format(time.RFC3339),
 		Host:          r.Host,
 		Resources:     r.Resources,
-		Packages:      packages,
-		Containers:    containers,
-		Systemd:       systemd,
+		Packages:      s.packages,
+		Containers:    s.containers,
+		Systemd:       s.systemd,
+		Logins:        s.logins,
+		Network:       r.Network,
 		Errors:        r.Errors,
 	}
 	payload.Sanitize(&p)
@@ -111,13 +150,19 @@ func run(ctx context.Context, configPath string, dryRun bool) error {
 	if err != nil {
 		return err
 	}
-	packages, perrs := collectPackages(ctx, sys, cfg.PackageManager)
-	r.Errors = append(r.Errors, perrs...)
-	containers, cerrs := collectContainers(ctx, cfg, collect.Docker)
-	r.Errors = append(r.Errors, cerrs...)
-	systemd, serrs := collectSystemd(ctx, sys)
-	r.Errors = append(r.Errors, serrs...)
-	p := build(r, packages, containers, systemd, time.Now())
+	var s sections
+	var errs []payload.CollectError
+	s.autoUpdates, errs = collectAutoUpdates(ctx, sys, cfg.PackageManager)
+	r.Errors = append(r.Errors, errs...)
+	s.packages, errs = collectPackages(ctx, sys, cfg.PackageManager)
+	r.Errors = append(r.Errors, errs...)
+	s.containers, errs = collectContainers(ctx, cfg, collect.Docker)
+	r.Errors = append(r.Errors, errs...)
+	s.systemd, errs = collectSystemd(ctx, sys)
+	r.Errors = append(r.Errors, errs...)
+	s.logins, errs = collectLogins(sys, cfg.Logins)
+	r.Errors = append(r.Errors, errs...)
+	p := build(r, s, time.Now())
 	if err := payload.Validate(&p); err != nil {
 		return fmt.Errorf("送る前の確認に失敗: %w", err)
 	}

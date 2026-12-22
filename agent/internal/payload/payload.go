@@ -17,6 +17,8 @@ type Payload struct {
 	Packages      PackagesField   `json:"packages,omitzero"`
 	Containers    ContainersField `json:"containers,omitzero"`
 	Systemd       SystemdField    `json:"systemd,omitzero"`
+	Logins        LoginsField     `json:"logins,omitzero"`
+	Network       NetworkField    `json:"network,omitzero"`
 	Errors        []CollectError  `json:"errors,omitempty"`
 }
 
@@ -28,6 +30,9 @@ type Host struct {
 	Arch           string `json:"arch"`
 	UptimeSec      uint64 `json:"uptime_sec"`
 	RebootRequired *bool  `json:"reboot_required"`
+	// ClockSynced は、カーネルの時計が同期しているか。読めなければ nil。
+	ClockSynced *bool            `json:"clock_synced"`
+	AutoUpdates AutoUpdatesField `json:"auto_updates,omitzero"`
 }
 
 // Resources は、リソースの値。
@@ -36,14 +41,58 @@ type Resources struct {
 	Load          [3]float64 `json:"load"`
 	MemTotalBytes uint64     `json:"mem_total_bytes"`
 	MemUsedBytes  uint64     `json:"mem_used_bytes"`
-	Disks         []Disk     `json:"disks"`
+	// スワップが無ければどちらも 0。読めなければ nil。
+	SwapTotalBytes *uint64 `json:"swap_total_bytes"`
+	SwapUsedBytes  *uint64 `json:"swap_used_bytes"`
+	Disks          []Disk  `json:"disks"`
 }
 
-// Disk は、1 つのマウントの容量。
+// Disk は、1 つのマウントの容量と inode。inode の総数を持たないファイルシステム(vfat、btrfs)では、inode は nil。
 type Disk struct {
-	Mount      string `json:"mount"`
-	TotalBytes uint64 `json:"total_bytes"`
-	UsedBytes  uint64 `json:"used_bytes"`
+	Mount       string  `json:"mount"`
+	TotalBytes  uint64  `json:"total_bytes"`
+	UsedBytes   uint64  `json:"used_bytes"`
+	InodesTotal *uint64 `json:"inodes_total"`
+	InodesUsed  *uint64 `json:"inodes_used"`
+}
+
+// AutoUpdates は、OS のパッケージの自動更新の設定。Mode は apply、download、off。
+// Scope は security、all。分からないか、Mode が off なら nil。
+type AutoUpdates struct {
+	Mode  string  `json:"mode"`
+	Scope *string `json:"scope"`
+}
+
+// Logins は、直近のログイン。FromIncluded が false なら、接続元を送らない設定。
+type Logins struct {
+	FromIncluded bool    `json:"from_included"`
+	Items        []Login `json:"items"`
+}
+
+// Login は、ログイン 1 件。From は、記録に接続元が無いか、送らない設定なら nil。
+type Login struct {
+	User string  `json:"user"`
+	At   string  `json:"at"`
+	TTY  string  `json:"tty"`
+	From *string `json:"from"`
+}
+
+// Network は、ネットワークのインターフェース。
+type Network struct {
+	Interfaces []Interface `json:"interfaces"`
+}
+
+// Interface は、インターフェース 1 つ。数は起動からの累計。
+type Interface struct {
+	Name      string   `json:"name"`
+	State     string   `json:"state"`
+	Addresses []string `json:"addresses"`
+	RxBytes   uint64   `json:"rx_bytes"`
+	TxBytes   uint64   `json:"tx_bytes"`
+	RxErrors  uint64   `json:"rx_errors"`
+	TxErrors  uint64   `json:"tx_errors"`
+	RxDropped uint64   `json:"rx_dropped"`
+	TxDropped uint64   `json:"tx_dropped"`
 }
 
 // Containers は、コンテナの実行環境と一覧。
@@ -90,6 +139,15 @@ type ContainersField = Section[Containers]
 
 // SystemdField は、systemd の項目。systemd で動いていなければ省略する。
 type SystemdField = Section[Systemd]
+
+// AutoUpdatesField は、host.auto_updates の項目。package_manager が none なら省略する。
+type AutoUpdatesField = Section[AutoUpdates]
+
+// LoginsField は、logins の項目。送らない設定か、wtmp が無ければ省略する。
+type LoginsField = Section[Logins]
+
+// NetworkField は、network の項目。
+type NetworkField = Section[Network]
 
 // Systemd は、system の unit のうち failed のもの。
 type Systemd struct {

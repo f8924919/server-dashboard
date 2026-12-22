@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,8 +30,12 @@ type System struct {
 	Proc string
 	// Hostname は、ホスト名を返す。
 	Hostname func() (string, error)
-	// Statfs は、マウントの容量を返す。
-	Statfs func(path string) (total, used uint64, err error)
+	// Statfs は、マウントの容量と inode を返す。
+	Statfs func(path string) (FSUsage, error)
+	// ClockMaxError は、カーネルの時計の誤差の上限(マイクロ秒)を返す。
+	ClockMaxError func() (int64, error)
+	// Addrs は、インターフェースの名前ごとの IP アドレスを返す。
+	Addrs func() (map[string][]netip.Prefix, error)
 	// Run は、コマンドを C ロケールで実行する。終了コードが 0 でなくても err は nil で、Output に入る。
 	// 実行できなかった(見つからない、締め切りを過ぎた)ときは err を返す。
 	Run func(ctx context.Context, name string, args ...string) (Output, error)
@@ -43,13 +48,15 @@ type System struct {
 // Real は、本番の System を返す。
 func Real() System {
 	return System{
-		Root:     "/",
-		Proc:     "/proc",
-		Hostname: os.Hostname,
-		Statfs:   statfsWithin(statfsTimeout, statfs),
-		Run:      run,
-		Sleep:    time.Sleep,
-		Arch:     runtime.GOARCH,
+		Root:          "/",
+		Proc:          "/proc",
+		Hostname:      os.Hostname,
+		Statfs:        statfsWithin(statfsTimeout, statfs),
+		ClockMaxError: clockMaxError,
+		Addrs:         interfaceAddrs,
+		Run:           run,
+		Sleep:         time.Sleep,
+		Arch:          runtime.GOARCH,
 	}
 }
 
@@ -59,37 +66,46 @@ const statfsTimeout = 5 * time.Second
 
 // statfsWithin は、f が d までに終わらなければ誤りを返す。
 // 固まった呼び出しは止められないので残るが、エージェントは 1 回で終わるプロセスなので終了とともに消える。
-func statfsWithin(d time.Duration, f func(string) (uint64, uint64, error)) func(string) (uint64, uint64, error) {
-	return func(path string) (uint64, uint64, error) {
+func statfsWithin(d time.Duration, f func(string) (FSUsage, error)) func(string) (FSUsage, error) {
+	return func(path string) (FSUsage, error) {
 		type result struct {
-			total, used uint64
-			err         error
+			usage FSUsage
+			err   error
 		}
 		ch := make(chan result, 1)
 		go func() {
-			t, u, err := f(path)
-			ch <- result{t, u, err}
+			u, err := f(path)
+			ch <- result{u, err}
 		}()
 		timer := time.NewTimer(d)
 		defer timer.Stop()
 		select {
 		case r := <-ch:
-			return r.total, r.used, r.err
+			return r.usage, r.err
 		case <-timer.C:
-			return 0, 0, fmt.Errorf("statfs が %v で終わらなかった", d)
+			return FSUsage{}, fmt.Errorf("statfs が %v で終わらなかった", d)
 		}
 	}
 }
 
-func statfs(path string) (uint64, uint64, error) {
+// FSUsage は、ファイルシステムの容量と inode。inode の総数を持たないものでは InodesTotal が 0。
+type FSUsage struct {
+	TotalBytes, UsedBytes   uint64
+	InodesTotal, InodesUsed uint64
+}
+
+func statfs(path string) (FSUsage, error) {
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(path, &st); err != nil {
-		return 0, 0, err
+		return FSUsage{}, err
 	}
 	bsize := uint64(st.Bsize)
-	total := st.Blocks * bsize
-	used := (st.Blocks - st.Bfree) * bsize
-	return total, used, nil
+	return FSUsage{
+		TotalBytes:  st.Blocks * bsize,
+		UsedBytes:   (st.Blocks - st.Bfree) * bsize,
+		InodesTotal: st.Files,
+		InodesUsed:  st.Files - st.Ffree,
+	}, nil
 }
 
 // cLocaleEnv は、今の環境からロケールの変数を除き、C ロケールに固定した環境を返す。
@@ -156,6 +172,7 @@ func run(ctx context.Context, name string, args ...string) (Output, error) {
 type Result struct {
 	Host      payload.Host
 	Resources payload.Resources
+	Network   payload.NetworkField
 	Errors    []payload.CollectError
 }
 
@@ -182,6 +199,14 @@ func Collect(ctx context.Context, sys System) (Result, error) {
 	if r.Host.UptimeSec, err = readUptime(sys); err != nil {
 		return r, fmt.Errorf("uptime: %w", err)
 	}
+	// 通信量の平均は uptime の差で割るので、累計は uptime の直後に読む(docs/spec/ingest-api.md)。
+	r.Network.Present = true
+	if r.Network.Value, err = Interfaces(sys); err != nil {
+		r.Errors = append(r.Errors, payload.CollectError{Source: "network", Message: err.Error()})
+	}
+	if r.Host.ClockSynced, err = clockSynced(sys); err != nil {
+		r.Errors = append(r.Errors, payload.CollectError{Source: "clock", Message: err.Error()})
+	}
 
 	reboot, rerr := rebootRequired(ctx, sys, osr)
 	r.Host.RebootRequired = reboot
@@ -195,9 +220,12 @@ func Collect(ctx context.Context, sys System) (Result, error) {
 	if r.Resources.Load, err = readLoad(sys); err != nil {
 		return r, fmt.Errorf("load: %w", err)
 	}
-	if r.Resources.MemTotalBytes, r.Resources.MemUsedBytes, err = readMemory(sys); err != nil {
+	mem, err := readMemory(sys)
+	if err != nil {
 		return r, fmt.Errorf("memory: %w", err)
 	}
+	r.Resources.MemTotalBytes, r.Resources.MemUsedBytes = mem.total, mem.used
+	r.Resources.SwapTotalBytes, r.Resources.SwapUsedBytes = mem.swapTotal, mem.swapUsed
 	disks, derrs, err := readDisks(sys)
 	if err != nil {
 		return r, fmt.Errorf("disks: %w", err)
@@ -352,10 +380,16 @@ func readLoad(sys System) ([3]float64, error) {
 	return out, nil
 }
 
-func readMemory(sys System) (total, used uint64, err error) {
+// memory は、メモリとスワップ(バイト)。スワップの行が無ければ nil。
+type memory struct {
+	total, used         uint64
+	swapTotal, swapUsed *uint64
+}
+
+func readMemory(sys System) (memory, error) {
 	b, err := os.ReadFile(filepath.Join(sys.Proc, "meminfo"))
 	if err != nil {
-		return 0, 0, err
+		return memory{}, err
 	}
 	kb := map[string]uint64{}
 	sc := bufio.NewScanner(bytes.NewReader(b))
@@ -376,7 +410,7 @@ func readMemory(sys System) (total, used uint64, err error) {
 	}
 	t, ok := kb["MemTotal"]
 	if !ok {
-		return 0, 0, errors.New("MemTotal が無い")
+		return memory{}, errors.New("MemTotal が無い")
 	}
 	avail, ok := kb["MemAvailable"]
 	if !ok {
@@ -386,7 +420,14 @@ func readMemory(sys System) (total, used uint64, err error) {
 	if avail > t {
 		avail = t
 	}
-	return t * 1024, (t - avail) * 1024, nil
+	m := memory{total: t * 1024, used: (t - avail) * 1024}
+	st, okTotal := kb["SwapTotal"]
+	sf, okFree := kb["SwapFree"]
+	if okTotal && okFree && sf <= st {
+		total, used := st*1024, (st-sf)*1024
+		m.swapTotal, m.swapUsed = &total, &used
+	}
+	return m, nil
 }
 
 // --- cpu ---
@@ -532,12 +573,16 @@ func readDisks(sys System) ([]payload.Disk, []payload.CollectError, error) {
 	disks := []payload.Disk{}
 	var errs []payload.CollectError
 	for _, m := range entries {
-		total, used, err := sys.Statfs(m.mount)
+		u, err := sys.Statfs(m.mount)
 		if err != nil {
 			errs = append(errs, payload.CollectError{Source: "disks", Message: fmt.Sprintf("%s: %v", m.mount, err)})
 			continue
 		}
-		disks = append(disks, payload.Disk{Mount: m.mount, TotalBytes: total, UsedBytes: used})
+		d := payload.Disk{Mount: m.mount, TotalBytes: u.TotalBytes, UsedBytes: u.UsedBytes}
+		if u.InodesTotal > 0 && u.InodesUsed <= u.InodesTotal {
+			d.InodesTotal, d.InodesUsed = &u.InodesTotal, &u.InodesUsed
+		}
+		disks = append(disks, d)
 	}
 	return disks, errs, nil
 }

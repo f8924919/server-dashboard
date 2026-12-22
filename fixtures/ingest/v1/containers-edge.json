@@ -8,7 +8,8 @@
     "kernel": "5.14.0-503.11.1.el9_5.x86_64",
     "arch": "amd64",
     "uptime_sec": 259200,
-    "reboot_required": false
+    "reboot_required": false,
+    "clock_synced": true
   },
   "resources": {
     "cpu_percent": 7.5,
@@ -19,16 +20,22 @@
     ],
     "mem_total_bytes": 16777216000,
     "mem_used_bytes": 4294967296,
+    "swap_total_bytes": 4294963200,
+    "swap_used_bytes": 1060864,
     "disks": [
       {
         "mount": "/",
         "total_bytes": 53687091200,
-        "used_bytes": 10737418240
+        "used_bytes": 10737418240,
+        "inodes_total": 16384000,
+        "inodes_used": 547323
       },
       {
         "mount": "/boot",
         "total_bytes": 1063256064,
-        "used_bytes": 314572800
+        "used_bytes": 314572800,
+        "inodes_total": 16384000,
+        "inodes_used": 547323
       }
     ]
   },
