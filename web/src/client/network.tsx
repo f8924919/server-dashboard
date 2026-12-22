@@ -35,7 +35,7 @@ export function NetworkSection({
 							<table>
 								<thead>
 									<tr>
-										<th scope="col">名前</th>
+										<th scope="col">インターフェース</th>
 										<th scope="col">状態</th>
 										<th scope="col">IP アドレス</th>
 										<th scope="col">受信</th>

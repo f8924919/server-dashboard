@@ -178,6 +178,6 @@ echo '{"container_runtime":"none","package_manager":"none"}' > /tmp/agent.json &
 - NFS、CIFS、FUSE などのネットワークのファイルシステムは、容量を読みません(相手が止まったときに固まらないため)。
 - 再起動が必要かは、Ubuntu では `/var/run/reboot-required`、dnf の系統では `needs-restarting -r`(無ければ `dnf needs-restarting -r`)を、`LC_ALL=C` で実行して判定します。判定できなければ「不明」(`null`)として送ります。
 - 失敗した systemd の unit は、`LC_ALL=C systemctl list-units --state=failed --all --output=json` で読みます(system bus を通るので、専用ユーザーのままで読めます)。10 秒で打ち切り、失敗したら `systemd` を `null` として理由を `errors` に書きます。`--output=json` は systemd 246 から使えるので、それより古い systemd(例: Ubuntu 20.04、EL8)では毎回「取得失敗」になります。systemd で動いていないサーバーでは送りません。
-- 直近のログインは `/var/log/wtmp`(足りなければ、回転した直前の 1 つ)から読みます。端末を開かない ssh(`scp`、コマンドだけの実行)と `sudo`、`su` は記録に残らないので出ません。tmux のペインの記録は除きます。`wtmp` の無いサーバーでは送りません。root なら記録を消せるので、侵入の検知には使えません。設定を `no_source` に変えても、次にログインを集められるまでは、前に送った接続元がダッシュボードに残ります。
+- 直近のログインは `/var/log/wtmp`(足りなければ、回転した直前の 1 つ)から読みます。端末を開かない ssh(`scp`、コマンドだけの実行)と `sudo`、`su` は記録に残らないので出ません。tmux のペインの記録は除きます。`wtmp` の無いサーバーでは送りません。OS の更新などでログインの記録が別の仕組みに移り、古い `wtmp` だけが残ったサーバーでは、古いログインが出続けます(時刻で見分けます。そのときは `logins` を `none` にします)。root なら記録を消せるので、侵入の検知には使えません。設定を `no_source` に変えても、次にログインを集められるまでは、前に送った接続元がダッシュボードに残ります。
 - 自動更新は、apt の標準の仕組み(`apt-daily.timer`、`unattended-upgrades`)か `dnf-automatic` の設定だけを見ます。実際に更新が成功しているかは見ません。別の仕組み(cron など)や dnf5 の自動更新は「なし」と出ます。
 - IP アドレスを読むため、unit で `AF_NETLINK` を許しています。権限(capability)は空なので、ネットワークの設定は変えられません。
