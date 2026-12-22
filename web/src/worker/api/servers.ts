@@ -14,9 +14,11 @@ import type {
 	SnapshotSummary,
 	SystemdDetail,
 } from "../../shared/api";
+import { hasUpdate } from "../../shared/updates";
 import { agentUpdate, loadAgentRelease, toInfo } from "../agentRelease";
 import {
 	imageChecks,
+	imageTags,
 	manifestPlatforms,
 	servers,
 	snapshots,
@@ -160,7 +162,7 @@ export function readContainers(
 			received_at: row.containersOkAt,
 			count: items.length,
 			running: items.filter((i) => i.state === "running").length,
-			updates: items.filter((i) => i.update.status === "available").length,
+			updates: items.filter((i) => hasUpdate(i.update)).length,
 			unhealthy: items.filter((i) => i.health === "unhealthy").length,
 			items,
 		},
@@ -226,18 +228,20 @@ export function readPackages(row: SnapshotRow): PackagesDetail {
 	};
 }
 
-/** 判定に使う表を読む。どちらも Cron が、使われている参照だけに保つ。 */
+/** 判定に使う表を読む。どれも Cron が、使われている参照だけに保つ。 */
 export async function loadLookups(d1: D1Database): Promise<Lookups> {
 	const db = drizzle(d1);
-	const [checks, manifests] = await Promise.all([
+	const [checks, manifests, tags] = await Promise.all([
 		db.select().from(imageChecks),
 		db.select().from(manifestPlatforms),
+		db.select().from(imageTags),
 	]);
 	return {
 		checks: new Map(checks.map((c) => [checkKey(c.ref, c.arch), c])),
 		manifests: new Map(
 			manifests.map((m) => [manifestKey(m.repo, m.digest, m.arch), m]),
 		),
+		tags: new Map(tags.map((t) => [t.ref, t])),
 	};
 }
 

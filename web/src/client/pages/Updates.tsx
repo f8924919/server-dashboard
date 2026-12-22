@@ -143,9 +143,12 @@ function Row({ row: r }: { row: UpdateRow }) {
 				<>
 					<td className="mono">{r.image}</td>
 					<td>
-						<span className="flag flag-warning">
-							<span aria-hidden="true">▲</span> 新しいイメージあり
-						</span>
+						{r.newer !== null && <div className="mono">{r.newer}</div>}
+						{r.image_changed && (
+							<span className="flag flag-warning">
+								<span aria-hidden="true">▲</span> 新しいイメージあり
+							</span>
+						)}
 					</td>
 					<td className="muted">—</td>
 				</>

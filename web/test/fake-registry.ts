@@ -14,6 +14,12 @@ export class FakeRegistry {
 	tags = new Map<string, Map<string, Map<string, string>>>();
 	/** digest → 中身(リポジトリをまたいで共有してよい) */
 	blobs = new Map<string, Stored>();
+	/** "host/repo" → タグの一覧。返す順に並べる。 */
+	lists = new Map<string, string[]>();
+	/** 1 ページの件数の上限(n より優先)。 */
+	pageSize = 1000;
+	/** 返したタグの一覧のページの、last の値(先頭からなら null)。 */
+	pages: (string | null)[] = [];
 	/** 要求の記録: "METHOD URL" */
 	log: string[] = [];
 	/** URL の一部が一致したら、この状態を返す(失敗を起こす)。 */
@@ -62,6 +68,34 @@ export class FakeRegistry {
 		return this.log.filter((l) => l.includes(part)).length;
 	}
 
+	/**
+	 * docker.io は名前の順で、last が一覧に無くてもその次から返す。ほかは並べた順(作られた順)で、
+	 * last が無ければ空を返す(どちらも 2026-12 に実物で確かめた)。Link の URL は、従うと気づけるよう別のホストにする。
+	 */
+	private tagList(u: URL, repo: string): Response {
+		const list = this.lists.get(`${u.hostname}/${repo}`);
+		if (!list) return new Response(null, { status: 404 });
+		const last = u.searchParams.get("last");
+		this.pages.push(last);
+		let from = 0;
+		if (last !== null && u.hostname === "registry-1.docker.io") {
+			from = list.findIndex((t) => t > last);
+			if (from < 0) from = list.length;
+		} else if (last !== null) {
+			from = list.indexOf(last) + 1;
+			if (from === 0) from = list.length;
+		}
+		const tags = list.slice(from, from + this.pageSize);
+		const headers: Record<string, string> = {};
+		if (from + tags.length < list.length) {
+			headers.Link = `<https://evil.example/v2/${repo}/tags/list?last=x>; rel="next"`;
+		}
+		return Response.json(
+			{ name: repo, tags: tags.length > 0 ? tags : null },
+			{ headers },
+		);
+	}
+
 	fetch: Fetcher = async (req) => {
 		const u = new URL(req.url);
 		this.log.push(`${req.method} ${req.url}`);
@@ -77,8 +111,10 @@ export class FakeRegistry {
 			const scope = u.searchParams.get("scope") ?? "";
 			return Response.json({ token: `tok:${scope}` });
 		}
-		const m = u.pathname.match(/^\/v2\/(.+)\/manifests\/([^/]+)$/);
-		if (!m?.[1] || !m[2]) return new Response(null, { status: 404 });
+		const m = u.pathname.match(
+			/^\/v2\/(.+)\/(?:manifests\/([^/]+)|tags\/list)$/,
+		);
+		if (!m?.[1]) return new Response(null, { status: 404 });
 		const [, repo, reference] = m;
 		const auth = req.headers.get("Authorization");
 		if (auth !== `Bearer tok:repository:${repo}:pull`) {
@@ -89,6 +125,7 @@ export class FakeRegistry {
 				},
 			});
 		}
+		if (reference === undefined) return this.tagList(u, repo);
 		const digest = reference.startsWith("sha256:")
 			? reference
 			: this.tags.get(u.hostname)?.get(repo)?.get(reference);

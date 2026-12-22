@@ -18,7 +18,7 @@ const DOCKER_HUB_ALIASES = new Set(["docker.io", "index.docker.io"]);
 
 const COMPONENT = "[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*";
 const REPO_RE = new RegExp(`^${COMPONENT}(?:/${COMPONENT})*$`);
-const TAG_RE = /^[\w][\w.-]{0,127}$/;
+export const TAG_RE = /^[\w][\w.-]{0,127}$/;
 const MAX_REPO = 255;
 
 export type RefProblem =

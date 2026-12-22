@@ -3,6 +3,7 @@
 DELETE FROM metrics;
 DELETE FROM image_checks;
 DELETE FROM manifest_platforms;
+DELETE FROM image_tags;
 DELETE FROM snapshots;
 DELETE FROM servers;
 
@@ -83,6 +84,21 @@ INSERT INTO image_checks (ref, arch, head_digest, head_at, platform_digest, plat
   ('lscr.io/linuxserver/jellyfin:latest', 'amd64', 'sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 hours'), NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-20 minutes'), 'rate_limited', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
 INSERT INTO manifest_platforms (repo, digest, arch, status, platform_digest, fetched_at, seen_at) VALUES
   ('ghcr.io/example/app', 'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'amd64', 'ok', 'sha256:4444444444444444444444444444444444444444444444444444444444444444', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+
+-- 新しい版のタグ(Cron が書く表)。app:1.4 は更新ありで、さらに 1.6 がある。
+-- auth の server は今のタグが最新で新しい版があり、ldap はまだ確かめられていない。
+UPDATE snapshots SET containers = json_insert(containers,
+    '$.items[#]', json('{"name":"auth-server-1","compose_project":"auth","compose_service":"server","image":"ghcr.io/example/auth:2026.11.0","image_id":"sha256:5555555555555555555555555555555555555555555555555555555555555555","repo_digests":["ghcr.io/example/auth@sha256:6666666666666666666666666666666666666666666666666666666666666666"],"state":"running","started_at":"2026-12-10T08:00:00Z","health":"healthy","restart_count":0}'),
+    '$.items[#]', json('{"name":"auth-ldap-1","compose_project":"auth","compose_service":"ldap","image":"ghcr.io/example/ldap:2026.11.0","image_id":"sha256:7777777777777777777777777777777777777777777777777777777777777777","repo_digests":["ghcr.io/example/ldap@sha256:8888888888888888888888888888888888888888888888888888888888888888"],"state":"running","started_at":"2026-12-10T08:00:00Z","health":"healthy","restart_count":0}'))
+  WHERE server_id = 'dev-ubuntu';
+INSERT INTO image_checks (ref, arch, head_digest, head_at, checked_at, seen_at)
+  SELECT column1, 'amd64', column2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-20 minutes'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-20 minutes'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  FROM (VALUES ('ghcr.io/example/auth:2026.11.0', 'sha256:6666666666666666666666666666666666666666666666666666666666666666'),
+    ('ghcr.io/example/ldap:2026.11.0', 'sha256:8888888888888888888888888888888888888888888888888888888888888888'));
+INSERT INTO image_tags (ref, newer, comparable, cursor, ok_at, checked_at, error) VALUES
+  ('ghcr.io/example/app:1.4', '1.6', 1, 'main', NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-5 hours'), 'incomplete'),
+  ('ghcr.io/example/auth:2026.11.0', '2026.11.1', 1, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-5 hours'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-5 hours'), NULL),
+  ('ghcr.io/example/ldap:2026.11.0', NULL, 0, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-5 hours'), 'rate_limited');
 
 -- エージェントの最新のリリース(Cron が書く表)。どのサーバーも 0.1.0 なので「→ 0.1.1」が出る。
 DELETE FROM agent_release;

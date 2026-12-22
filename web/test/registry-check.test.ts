@@ -290,6 +290,8 @@ describe("失敗の扱い", () => {
 		r.failures.push({ match: "/manifests/latest", status: 500 });
 		await runImageChecks(env.DB, r.fetch, at(RECHECK_MS));
 		expect((await updates("rc-arm")).items[0]?.update).toEqual({
+			newer: null,
+			newer_note: null,
 			status: "latest",
 			reason: "レジストリの応答が不正",
 			checked_at: T0.toISOString(),

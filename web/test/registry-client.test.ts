@@ -335,3 +335,32 @@ describe("ログイン", () => {
 		expect(JSON.stringify(warn.mock.calls)).not.toContain("pat-1");
 	});
 });
+
+describe("RegistryClient.tags", () => {
+	const client = (body: BodyInit | null, headers: HeadersInit = {}) =>
+		new RegistryClient(async () => new Response(body, { headers }), 10);
+
+	it("文法に合わない要素を捨てる(続きの位置として送り返さない)", async () => {
+		const body = JSON.stringify({ tags: ["1.0", 1, "a&n=1", "../x", "b\n"] });
+		expect(await client(body).tags("ghcr.io", "ex/app", null)).toEqual({
+			tags: ["1.0"],
+			more: false,
+		});
+	});
+	it("本文が途中で切れたら http にする", async () => {
+		const stream = new ReadableStream({
+			pull(c) {
+				c.error(new Error("切れた"));
+			},
+		});
+		expect(await kind(client(stream).tags("ghcr.io", "ex/app", null))).toBe(
+			"http",
+		);
+	});
+	it("本文が大きすぎれば http にする", async () => {
+		const big = JSON.stringify({ tags: ["a".repeat(MAX_BODY_BYTES)] });
+		expect(await kind(client(big).tags("ghcr.io", "ex/app", null))).toBe(
+			"http",
+		);
+	});
+});

@@ -1,6 +1,10 @@
 // 更新の判定の両側(docs/quality.md: 「更新あり・なし」の両側をテストする)。
 import { describe, expect, it } from "vitest";
-import type { ImageCheck, ManifestPlatform } from "../src/worker/db/schema";
+import type {
+	ImageCheck,
+	ImageTag,
+	ManifestPlatform,
+} from "../src/worker/db/schema";
 import {
 	checkKey,
 	type JudgeInput,
@@ -68,6 +72,7 @@ function run(
 	i: JudgeInput,
 	c: ImageCheck | null,
 	manifests: ManifestPlatform[] = [],
+	tags: ImageTag[] = [],
 ) {
 	return judge(
 		i,
@@ -77,6 +82,7 @@ function run(
 			manifests: new Map(
 				manifests.map((m) => [manifestKey(m.repo, m.digest, m.arch), m]),
 			),
+			tags: new Map(tags.map((t) => [t.ref, t])),
 		},
 		NOW,
 	);
@@ -114,6 +120,8 @@ describe("最新", () => {
 describe("更新あり", () => {
 	it("arch の manifest が変わった", () => {
 		expect(run(item(), check(), [mp(L)])).toEqual({
+			newer: null,
+			newer_note: null,
 			status: "available",
 			reason: null,
 			checked_at: null,
@@ -212,6 +220,8 @@ describe("判定不能と確認待ち", () => {
 	for (const [name, over, reason] of cases) {
 		it(name, () => {
 			expect(run(item(over), check())).toEqual({
+				newer: null,
+				newer_note: null,
 				status: "unknown",
 				reason,
 				checked_at: null,
@@ -228,6 +238,8 @@ describe("判定不能と確認待ち", () => {
 				check({ headDigest: null, headAt: null, error: "unauthorized" }),
 			),
 		).toEqual({
+			newer: null,
+			newer_note: null,
 			status: "unknown",
 			reason: "認証が必要か、見つからない",
 			checked_at: RECENT,
@@ -239,6 +251,8 @@ describe("確認の時刻を添える", () => {
 	it("24 時間より前の確認なら、時刻を添える", () => {
 		const old = "2026-12-16T11:00:00.000Z";
 		expect(run(item(), check({ headDigest: L, headAt: old }))).toEqual({
+			newer: null,
+			newer_note: null,
 			status: "latest",
 			reason: null,
 			checked_at: old,
@@ -246,9 +260,122 @@ describe("確認の時刻を添える", () => {
 	});
 	it("最後の確認が失敗していれば、理由と時刻を添える", () => {
 		expect(run(item(), check({ headDigest: L, error: "network" }))).toEqual({
+			newer: null,
+			newer_note: null,
 			status: "latest",
 			reason: "レジストリに届かない",
 			checked_at: RECENT,
 		});
+	});
+});
+
+describe("新しい版のタグ", () => {
+	const V = "docker.io/library/nginx:1.27.0";
+	const pinned = (over: Partial<JudgeInput> = {}) =>
+		item({ image: "nginx:1.27.0", ...over });
+	const same = check({ ref: V, headDigest: L });
+	const tag = (over: Partial<ImageTag> = {}): ImageTag => ({
+		ref: V,
+		newer: null,
+		comparable: true,
+		cursor: null,
+		okAt: "2026-12-16T12:00:00.000Z",
+		checkedAt: "2026-12-16T12:00:00.000Z",
+		error: null,
+		...over,
+	});
+	const DAY4 = "2026-12-13T11:59:00.000Z";
+
+	it("新しい版があれば、同じタグが最新でも添える", () => {
+		expect(run(pinned(), same, [], [tag({ newer: "1.27.1" })])).toMatchObject({
+			status: "latest",
+			newer: "1.27.1",
+			newer_note: null,
+		});
+	});
+	it("同じタグの確認が失敗していても、新しい版は残す", () => {
+		expect(
+			run(
+				pinned(),
+				check({ ref: V, headDigest: null, headAt: null, error: "network" }),
+				[],
+				[tag({ newer: "1.27.1" })],
+			),
+		).toMatchObject({ status: "unknown", newer: "1.27.1" });
+	});
+	it("無いと確かめられていれば、何も添えない", () => {
+		expect(run(pinned(), same, [], [tag()])).toMatchObject({
+			status: "latest",
+			newer: null,
+			newer_note: null,
+		});
+	});
+	const notes: [string, ImageTag[], string][] = [
+		["まだ調べていない", [], "確認待ち"],
+		[
+			"一度も読み切っていない",
+			[tag({ okAt: null, error: "incomplete" })],
+			"タグの一覧を読んでいる途中",
+		],
+		[
+			"3 日を超えて失敗が続く",
+			[tag({ okAt: DAY4, error: "rate_limited" })],
+			"レジストリの回数制限",
+		],
+		["3 日を超えて確かめていない", [tag({ okAt: DAY4 })], "確認が古い"],
+		[
+			"比べられるタグが無い",
+			[tag({ comparable: false })],
+			"比べられるタグが無い",
+		],
+	];
+	it.each(notes)("%s なら、未確認の理由を添える", (_, tags, note) => {
+		expect(run(pinned(), same, [], tags).newer_note).toBe(note);
+	});
+	it("途中の版が見つかっていても、読み切っていなければ理由を添える", () => {
+		expect(
+			run(
+				pinned(),
+				same,
+				[],
+				[tag({ newer: "1.27.1", okAt: null, error: "incomplete" })],
+			),
+		).toMatchObject({
+			newer: "1.27.1",
+			newer_note: "タグの一覧を読んでいる途中",
+		});
+	});
+	it("接尾辞に数字があれば、比べていない版があると添える", () => {
+		const ref = "docker.io/library/nginx:1.27.0-alpine3.20";
+		const i = pinned({ image: "nginx:1.27.0-alpine3.20" });
+		const c = check({ ref, headDigest: L });
+		expect(run(i, c, [], [tag({ ref })])).toMatchObject({
+			status: "latest",
+			newer: null,
+			newer_note: "接尾辞の違う版は比べていない",
+		});
+	});
+	it("一覧を調べる前に同じタグの確認が失敗したら、その理由を添える", () => {
+		expect(
+			run(pinned(), check({ ref: V, headDigest: L, error: "not_found" }))
+				.newer_note,
+		).toBe("レジストリに見つからない");
+	});
+	it("1 回の失敗では、理由を添えない", () => {
+		expect(
+			run(pinned(), same, [], [tag({ error: "network" })]).newer_note,
+		).toBeNull();
+	});
+	it("対象でないタグと、取得元が違うコンテナには添えない", () => {
+		const t = tag({ ref: REF, newer: "1.27.1" });
+		expect(run(item(), check({ headDigest: L }), [], [t])).toMatchObject({
+			newer: null,
+			newer_note: null,
+		});
+		for (const repo_digests of [[], [`other@${L}`]]) {
+			expect(
+				run(pinned({ repo_digests }), same, [], [tag({ newer: "1.27.1" })]),
+			).toMatchObject({ status: "unknown", newer: null, newer_note: null });
+		}
 	});
 });
