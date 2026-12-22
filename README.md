@@ -6,7 +6,14 @@
 - **エージェント**: 各サーバーで動く Go のバイナリ。状態を Worker へ定期的に送ります
 - **アクセス制御**: Cloudflare Access(画面はログイン、エージェントは Service Token)
 
-現在は雛形の段階です(`/api/health` と、準備中の画面だけがあります)。
+本番で動いています。見られるもの:
+
+- 一覧: 各サーバーの状態(Online、Stale など)、更新の件数、注意が要る所の印
+- サーバーの詳細: CPU、メモリ、ディスク、時計、自動更新の設定、ネットワーク、直近のログイン、パッケージ、コンテナ、失敗した systemd の unit
+- 更新一覧: 全サーバーの、更新できるパッケージとコンテナのイメージ
+- 設定: サーバーの登録、変更、削除(所有者だけ)
+
+対応する OS は、RHEL 系(dnf)と Ubuntu(apt)です。コンテナは Docker だけで、Podman にはまだ対応していません。
 
 ## 文書
 
@@ -18,6 +25,7 @@
 | [docs/arch.md](docs/arch.md) | 構成と技術の選択 |
 | [docs/workflow.md](docs/workflow.md) | 開発、デプロイ、リリースの流れ |
 | [docs/deploy.md](docs/deploy.md) | 本番の初回の準備(Cloudflare、GitHub)と確かめ方 |
+| [agent/README.md](agent/README.md) | エージェントの導入、設定、更新、外し方 |
 | [docs/quality.md](docs/quality.md) | 品質の方針(Claude Code が常に読みます) |
 
 ## 開発
