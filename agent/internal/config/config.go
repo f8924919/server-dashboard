@@ -24,7 +24,16 @@ type Config struct {
 	DockerSocket string `json:"docker_socket,omitempty"`
 	// PackageManager は apt、dnf、none のどれか。自動では判定しない。none なら packages を送らない。
 	PackageManager string `json:"package_manager"`
+	// Logins は、直近のログインをどこまで送るか。full(既定)、no_source(接続元を送らない)、none(送らない)のどれか。
+	Logins string `json:"logins,omitempty"`
 }
+
+// Logins に書ける値。省くと LoginsFull と同じ。
+const (
+	LoginsFull     = "full"
+	LoginsNoSource = "no_source"
+	LoginsNone     = "none"
+)
 
 // Load は、設定を読む。send が true なら、送信に要る項目と、ファイルの権限も確かめる。
 // IngestPath は、取り込み API のパス(docs/spec/ingest-api.md)。
@@ -66,6 +75,11 @@ func (c Config) validate(send bool) error {
 	case "apt", "dnf", "none":
 	default:
 		errs = append(errs, fmt.Errorf("package_manager は apt、dnf、none のどれか(%q)", c.PackageManager))
+	}
+	switch c.Logins {
+	case "", LoginsFull, LoginsNoSource, LoginsNone:
+	default:
+		errs = append(errs, fmt.Errorf("logins は full、no_source、none のどれか(%q)", c.Logins))
 	}
 	if send {
 		u, err := url.Parse(c.Endpoint)

@@ -8,7 +8,9 @@
     "kernel": "5.14.0-503.11.1.el9_5.x86_64",
     "arch": "amd64",
     "uptime_sec": 259200,
-    "reboot_required": null
+    "reboot_required": null,
+    "clock_synced": null,
+    "auto_updates": null
   },
   "resources": {
     "cpu_percent": 7.5,
@@ -19,11 +21,15 @@
     ],
     "mem_total_bytes": 16777216000,
     "mem_used_bytes": 4294967296,
+    "swap_total_bytes": null,
+    "swap_used_bytes": null,
     "disks": []
   },
   "packages": null,
   "containers": null,
   "systemd": null,
+  "logins": null,
+  "network": null,
   "errors": [
     {
       "source": "dnf",
@@ -36,6 +42,18 @@
     {
       "source": "systemd",
       "message": "systemctl が終了コード 1: Failed to connect to bus"
+    },
+    {
+      "source": "auto_updates",
+      "message": "apt の設定を読めない: W: Unable to read /etc/apt/apt.conf.d/20auto-upgrades"
+    },
+    {
+      "source": "logins",
+      "message": "wtmp の大きさが記録の倍数でない"
+    },
+    {
+      "source": "network",
+      "message": "IP アドレスを読めない: address family not supported by protocol"
     }
   ]
 }

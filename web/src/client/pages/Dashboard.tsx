@@ -7,6 +7,7 @@ import { getJson } from "../api";
 import { ErrorFlag, Meter, RebootFlag, StatusBadge } from "../components";
 import { ContainersLine } from "../containers";
 import { duration, ratio, relativeTime } from "../format";
+import { ClockFlag, InodeFlag } from "../health";
 import { PackagesLine } from "../packages";
 import { QueryState } from "../QueryState";
 import { SystemdFlag } from "../systemd";
@@ -101,6 +102,8 @@ function ServerCard({ server }: { server: ServerSummary }) {
 					<div className="card-flags">
 						<RebootFlag value={s.reboot_required} />
 						<SystemdFlag systemd={s.systemd} />
+						<ClockFlag snapshot={s} />
+						<InodeFlag value={s.inode_used_max_ratio} />
 						<ErrorFlag count={s.error_count} />
 					</div>
 				</>

@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -46,10 +48,16 @@ func fakeSystem(t *testing.T, name string) (System, *[]string) {
 		Root:     dir,
 		Proc:     proc,
 		Hostname: func() (string, error) { return "test-host", nil },
-		Statfs: func(path string) (uint64, uint64, error) {
+		Statfs: func(path string) (FSUsage, error) {
 			statfsCalls = append(statfsCalls, path)
-			return 1000, 250, nil
+			if path == "/boot" {
+				// vfat などは inode の総数が 0。
+				return FSUsage{TotalBytes: 1000, UsedBytes: 250}, nil
+			}
+			return FSUsage{TotalBytes: 1000, UsedBytes: 250, InodesTotal: 100, InodesUsed: 7}, nil
 		},
+		ClockMaxError: func() (int64, error) { return 1000, nil },
+		Addrs:         func() (map[string][]netip.Prefix, error) { return nil, nil },
 		Run: func(context.Context, string, ...string) (Output, error) {
 			return Output{}, errors.New("not configured")
 		},
@@ -120,8 +128,18 @@ func TestCollectAlma(t *testing.T) {
 	if strings.Join(*statfsCalls, ",") != strings.Join(wantMounts, ",") {
 		t.Errorf("statfs した場所 = %v, want %v", *statfsCalls, wantMounts)
 	}
-	if len(res.Disks) != 3 || res.Disks[2] != (payload.Disk{Mount: "/data disk", TotalBytes: 1000, UsedBytes: 250}) {
+	total, used := uint64(100), uint64(7)
+	if len(res.Disks) != 3 || !reflect.DeepEqual(res.Disks[2], payload.Disk{Mount: "/data disk", TotalBytes: 1000, UsedBytes: 250, InodesTotal: &total, InodesUsed: &used}) {
 		t.Errorf("disks = %+v", res.Disks)
+	}
+	if b := res.Disks[1]; b.Mount != "/boot" || b.InodesTotal != nil || b.InodesUsed != nil {
+		t.Errorf("inode の総数が 0 なら nil: %+v", b)
+	}
+	if h.ClockSynced == nil || !*h.ClockSynced {
+		t.Errorf("clock_synced = %v, want true", h.ClockSynced)
+	}
+	if !r.Network.Present || r.Network.Value == nil || len(r.Network.Value.Interfaces) != 1 {
+		t.Errorf("network = %+v", r.Network)
 	}
 	if len(r.Errors) != 0 {
 		t.Errorf("errors = %+v", r.Errors)
@@ -207,11 +225,11 @@ func TestCollectFailsWithoutRequiredFiles(t *testing.T) {
 func TestStatfsErrorIsRecorded(t *testing.T) {
 	sys, _ := fakeSystem(t, "alma")
 	sys = withNeedsRestarting(sys, outNotNeeded, 0, nil)
-	sys.Statfs = func(path string) (uint64, uint64, error) {
+	sys.Statfs = func(path string) (FSUsage, error) {
 		if path == "/boot" {
-			return 0, 0, errors.New("permission denied")
+			return FSUsage{}, errors.New("permission denied")
 		}
-		return 10, 5, nil
+		return FSUsage{TotalBytes: 10, UsedBytes: 5}, nil
 	}
 	r, err := Collect(context.Background(), sys)
 	if err != nil {
@@ -348,15 +366,15 @@ func TestRunReportsNotFound(t *testing.T) {
 func TestStatfsWithinTimesOut(t *testing.T) {
 	block := make(chan struct{})
 	defer close(block)
-	f := statfsWithin(20*time.Millisecond, func(string) (uint64, uint64, error) {
+	f := statfsWithin(20*time.Millisecond, func(string) (FSUsage, error) {
 		<-block
-		return 1, 1, nil
+		return FSUsage{}, nil
 	})
-	if _, _, err := f("/"); err == nil || !strings.Contains(err.Error(), "終わらなかった") {
+	if _, err := f("/"); err == nil || !strings.Contains(err.Error(), "終わらなかった") {
 		t.Errorf("err = %v", err)
 	}
-	ok := statfsWithin(time.Second, func(string) (uint64, uint64, error) { return 10, 4, nil })
-	if total, used, err := ok("/"); err != nil || total != 10 || used != 4 {
-		t.Errorf("= %d %d %v", total, used, err)
+	ok := statfsWithin(time.Second, func(string) (FSUsage, error) { return FSUsage{TotalBytes: 10, UsedBytes: 4}, nil })
+	if u, err := ok("/"); err != nil || u.TotalBytes != 10 || u.UsedBytes != 4 {
+		t.Errorf("= %+v %v", u, err)
 	}
 }

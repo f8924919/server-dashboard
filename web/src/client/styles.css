@@ -397,7 +397,7 @@ td .meter .meter-label {
 	display: none;
 }
 .resources .meter {
-	grid-template-columns: 4em minmax(120px, 320px) auto;
+	grid-template-columns: 5em minmax(120px, 320px) auto;
 	justify-content: start;
 }
 

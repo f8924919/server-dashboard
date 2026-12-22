@@ -63,6 +63,7 @@ docs/
 | `metrics` | 受信ごとのリソースの値(CPU、メモリ、ディスク)。7 日で消す |
 | (`snapshots` の列) | 更新できるパッケージ。最後に集められた一覧を JSON で 1 列に置き、状態(集めた、取得失敗、未収集)と、集めた受信の時刻を別の列に置く。表に分けると、受信のたびに最大 2000 行を書き直すことになり、D1 の書き込みの量が大きくなるため |
 | (`snapshots` の列) | コンテナの一覧。パッケージと同じく、最後に集められた一覧を JSON で 1 列に置き、状態と、集めた受信の時刻を別の列に置く |
+| (`snapshots` の列) | スワップ、時計の同期、自動更新の設定。直近のログインとネットワークは、パッケージと同じく JSON、状態、集めた受信の時刻の 3 列ずつ。通信量の平均は、Worker が前回の値から計算して JSON に添える |
 | `image_checks` | (参照, arch)ごとの、タグの digest、その arch の manifest の digest、確認の時刻と失敗の区分、最後に使われた時刻 |
 | `manifest_platforms` | (リポジトリ, digest, arch)ごとの、その arch の manifest の digest。digest で取った中身は変わらないので使い回す |
 | `image_tags` | 版の形のタグの参照ごとの、より新しい版のタグ、比べられるタグがあったか、一覧をどこまで読んだか、最後に読み切った時刻、確かめた時刻、失敗の区分 |
@@ -90,6 +91,8 @@ docs/
 - 実行ユーザー: 専用のローカルのシステムユーザー(例 `server-agent`)。LDAP のユーザーは使わない。Docker のあるサーバーでは、Docker の情報を読むため `docker` グループに入れる。**`docker` グループは実質 root と同じ権限**なので、エージェント自体は読み取りだけを行い、Docker API には一覧と inspect の呼び出しだけを使う。
 - 置き場所: パッケージが、バイナリを `/usr/bin`、unit を `/usr/lib/systemd/system` に置き、ローカルのシステムユーザー `server-agent`(ホームは `/`、nologin)を作る。設定(送信先と Service Token)は、所有者が `/etc/server-agent/config.json` に置き、権限は 0600 で、専用ユーザーだけが読める。設定はパッケージに含めず、更新や削除で上書きも削除もしない。NFS のホームには置かない。
 - パッケージの情報: エージェントはパッケージのメタデータを更新しない(root が要るため)。OS 側の定期更新(Ubuntu の `apt-daily.timer`、dnf の系統の `dnf-makecache.timer`)が作ったキャッシュを読む。`checked_at` にキャッシュの時刻を入れ、古さを画面で分かるようにする。**(dnf をキャッシュだけで、root なしで読めるかは、AlmaLinux で確かめる)**
+- 直近のログイン: ユーザー名と接続元の IP を D1 に置く。見られるのは Access を通った利用者だけ。送る範囲は、サーバーごとに設定の `logins` で狭められる。最新の 5 件だけを持ち、履歴は持たない。
+- `RestrictAddressFamilies` に `AF_NETLINK` を許す。IP アドレスを読むため。`CapabilityBoundingSet=` が空なので、ネットワークの設定は変えられない。
 - コンテナの収集: Docker Engine API(socket)を一覧と inspect だけに使う。socket の場所は設定で変えられるようにする(将来の Podman の互換 API のため)。
 - 最初の導入先: ホストとパッケージは AlmaLinux、コンテナは VPS(Oracle Linux)で試す。手順を `agent/README.md` にまとめ、Ubuntu にも広げる。
 

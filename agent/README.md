@@ -2,7 +2,7 @@
 
 各サーバーで動き、ホストの情報とリソースを集めて、server-dashboard の Worker に送るエージェントです。systemd の timer から 5 分ごとに起動し、1 回集めて送って終わります。取り込み API の形は [`docs/spec/ingest-api.md`](../docs/spec/ingest-api.md) にあります。
 
-今の版が集めるもの: ホストの情報(OS、カーネル、稼働時間、再起動が必要か)、CPU、ロードアベレージ、メモリ、ローカルのディスク、更新できる OS パッケージ(apt、dnf)、Docker のコンテナの一覧(停止中を含む)。Podman のコンテナは、まだ集めません(「未対応」と送ります)。
+今の版が集めるもの: ホストの情報(OS、カーネル、稼働時間、再起動が必要か)、CPU、ロードアベレージ、メモリ、スワップ、ローカルのディスク(容量と inode)、時計の同期、OS の自動更新の設定、ネットワーク(IP アドレス、通信量、エラー)、直近のログイン 5 件(ユーザー名、接続元、時刻)、失敗した systemd の unit、更新できる OS パッケージ(apt、dnf)、Docker のコンテナの一覧(停止中を含む)。Podman のコンテナは、まだ集めません(「未対応」と送ります)。
 
 ## 導入(root で行う)
 
@@ -52,7 +52,7 @@
    usermod -aG docker server-agent
    ```
 
-5. 設定を置きます。`container_runtime` は `docker`、`podman`、`none` のどれかを、`package_manager` は `apt`、`dnf`、`none` のどれかを明示します。パッケージ情報はエージェントが更新せず、OS の定期更新(`apt-daily.timer`、`dnf-makecache.timer`)が作ったものを読むので、そちらを有効にしておきます。Docker の socket が `/var/run/docker.sock` でなければ、`docker_socket` に絶対パスで書きます(省略できます)。
+5. 設定を置きます。`container_runtime` は `docker`、`podman`、`none` のどれかを、`package_manager` は `apt`、`dnf`、`none` のどれかを明示します。パッケージ情報はエージェントが更新せず、OS の定期更新(`apt-daily.timer`、`dnf-makecache.timer`)が作ったものを読むので、そちらを有効にしておきます。Docker の socket が `/var/run/docker.sock` でなければ、`docker_socket` に絶対パスで書きます(省略できます)。直近のログインをどこまで送るかは `logins` で選びます(省略できます)。`full`(既定。ユーザー名と接続元を送る)、`no_source`(接続元を送らない)、`none`(送らない)。
 
    ```bash
    install -m 0600 -o server-agent -g server-agent /usr/share/server-agent/config.example.json /etc/server-agent/config.json
@@ -102,9 +102,11 @@ dnf install ./server-agent-X.Y.Z-1.x86_64.rpm
 Ubuntu は `apt install ./server-agent_X.Y.Z-1_amd64.deb`。
 
 - 設定に新しい項目(`docker_socket` など)を書くのは、新しい版を入れた後にします。古い版は知らない項目のある設定を読まず、送りません。
+- 0.2.0 からは、直近のログインのユーザー名と接続元を既定で送ります。送りたくないサーバーでは、先に `systemctl stop server-agent.timer` で止め、新しい版を入れ、設定に `logins` を書いてから `systemctl start server-agent.timer` で戻します。
+- 0.2.0 からの項目が unit の制限の下で集まるかは、次の送信の後、ダッシュボードの詳細に「収集エラー」が出ていないことで確かめます。手で動かす `-dry-run` には unit の制限が掛からないので、これの代わりにはなりません。
 - 更新したら、`journalctl -u server-agent.service` で送れていることを見ます。
 - 同じ版を入れ直すときは、`dnf reinstall ./…rpm`、`apt install --reinstall ./…deb` を使います(`dnf install` は同じ版では何もしません)。
-- 前の版に戻すときは、前の版のパッケージを取って `dnf downgrade ./…rpm`、`apt install --allow-downgrades ./…deb` を使います。
+- 前の版に戻すときは、前の版のパッケージを取って `dnf downgrade ./…rpm`、`apt install --allow-downgrades ./…deb` を使います。設定に古い版の知らない項目(`logins` など)があれば、先に消します。
 
 ## 外すとき
 
@@ -176,3 +178,6 @@ echo '{"container_runtime":"none","package_manager":"none"}' > /tmp/agent.json &
 - NFS、CIFS、FUSE などのネットワークのファイルシステムは、容量を読みません(相手が止まったときに固まらないため)。
 - 再起動が必要かは、Ubuntu では `/var/run/reboot-required`、dnf の系統では `needs-restarting -r`(無ければ `dnf needs-restarting -r`)を、`LC_ALL=C` で実行して判定します。判定できなければ「不明」(`null`)として送ります。
 - 失敗した systemd の unit は、`LC_ALL=C systemctl list-units --state=failed --all --output=json` で読みます(system bus を通るので、専用ユーザーのままで読めます)。10 秒で打ち切り、失敗したら `systemd` を `null` として理由を `errors` に書きます。`--output=json` は systemd 246 から使えるので、それより古い systemd(例: Ubuntu 20.04、EL8)では毎回「取得失敗」になります。systemd で動いていないサーバーでは送りません。
+- 直近のログインは `/var/log/wtmp`(足りなければ、回転した直前の 1 つ)から読みます。端末を開かない ssh(`scp`、コマンドだけの実行)と `sudo`、`su` は記録に残らないので出ません。tmux のペインの記録は除きます。`wtmp` の無いサーバーでは送りません。OS の更新などでログインの記録が別の仕組みに移り(Ubuntu 26.04 では `last` が標準で入らなくなっているので、24.04 から上げるときは確かめます)、古い `wtmp` だけが残ったサーバーでは、古いログインが出続けます(時刻で見分けます。そのときは `logins` を `none` にします)。root なら記録を消せるので、侵入の検知には使えません。設定を `no_source` に変えても、次にログインを集められるまでは、前に送った接続元がダッシュボードに残ります。
+- 自動更新は、apt の標準の仕組み(`apt-daily.timer`、`unattended-upgrades`)か `dnf-automatic` の設定だけを見ます。実際に更新が成功しているかは見ません。別の仕組み(cron など)や dnf5 の自動更新は「なし」と出ます。
+- IP アドレスを読むため、unit で `AF_NETLINK` を許しています。権限(capability)は空なので、ネットワークの設定は変えられません。

@@ -43,7 +43,7 @@ export const snapshots = sqliteTable("snapshots", {
 	load15: real("load15").notNull(),
 	memTotalBytes: integer("mem_total_bytes").notNull(),
 	memUsedBytes: integer("mem_used_bytes").notNull(),
-	/** JSON: [{ mount, total_bytes, used_bytes }] */
+	/** JSON: [{ mount, total_bytes, used_bytes, inodes_total?, inodes_used? }] */
 	disks: text("disks").notNull(),
 	/** JSON: [{ source, message }] */
 	errors: text("errors").notNull(),
@@ -81,6 +81,34 @@ export const snapshots = sqliteTable("snapshots", {
 	systemd: text("systemd"),
 	/** systemd を保存した受信の時刻。 */
 	systemdOkAt: text("systemd_ok_at"),
+	// ここから下は、エージェント 0.2.0 で足した項目。古いエージェントの受信では NULL か not_collected。
+	/** スワップ。無ければ 0、不明なら NULL。 */
+	swapTotalBytes: integer("swap_total_bytes"),
+	swapUsedBytes: integer("swap_used_bytes"),
+	/** カーネルの時計が同期しているか。不明なら NULL。 */
+	clockSynced: integer("clock_synced", { mode: "boolean" }),
+	/** JSON: { mode, scope }。不明なら NULL。 */
+	autoUpdates: text("auto_updates"),
+	/** 直近のログインの状態。意味は packagesState と同じ。 */
+	loginsState: text("logins_state", {
+		enum: ["ok", "failed", "not_collected"],
+	})
+		.notNull()
+		.default("not_collected"),
+	/** JSON: { from_included, items: [{ user, at, tty, from }] }。 */
+	logins: text("logins"),
+	/** logins を保存した受信の時刻。 */
+	loginsOkAt: text("logins_ok_at"),
+	/** ネットワークの状態。意味は packagesState と同じ。 */
+	networkState: text("network_state", {
+		enum: ["ok", "failed", "not_collected"],
+	})
+		.notNull()
+		.default("not_collected"),
+	/** JSON: ingest/schema.ts の storedNetwork。前回からの平均を添えてある。 */
+	network: text("network"),
+	/** network を保存した受信の時刻。平均の計算にも使う。 */
+	networkOkAt: text("network_ok_at"),
 });
 
 /** 受信ごとのリソースの値。7 日で消す。 */

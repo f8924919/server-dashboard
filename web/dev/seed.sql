@@ -104,3 +104,26 @@ INSERT INTO image_tags (ref, newer, comparable, cursor, ok_at, checked_at, error
 DELETE FROM agent_release;
 INSERT INTO agent_release (id, version, published_at, ok_at, checked_at, error) VALUES
   (1, '0.1.1', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 days'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-3 hours'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-3 hours'), NULL);
+
+-- 0.2.0 で足した項目。ubuntu はすべてあり(時計が 3 分遅れ、inode が不足、エラーが増加)、alma は接続元を送らない設定で、
+-- vps はログインとネットワークの取得に失敗(前回の値はログインだけ)。IP アドレスは文書用のもの。
+UPDATE snapshots SET agent_version = '0.2.0', clock_synced = 0, collected_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-4 minutes', '-10 seconds'),
+  swap_total_bytes = 4294963200, swap_used_bytes = 1060864, auto_updates = '{"mode":"apply","scope":"security"}',
+  disks = '[{"mount":"/","total_bytes":107374182400,"used_bytes":51539607552,"inodes_total":6553600,"inodes_used":6225920},{"mount":"/boot/efi","total_bytes":1118806016,"used_bytes":6400000,"inodes_total":null,"inodes_used":null},{"mount":"/srv","total_bytes":2000398934016,"used_bytes":1700339093913,"inodes_total":122101760,"inodes_used":913920}]',
+  logins_state = 'ok', logins_ok_at = received_at,
+  logins = json_object('from_included', json('true'), 'items', json_array(
+    json_object('user', 'alice', 'at', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 hours'), 'tty', 'pts/0', 'from', '192.0.2.10'),
+    json_object('user', 'bob', 'at', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 days'), 'tty', 'tty1', 'from', NULL))),
+  network_state = 'ok', network_ok_at = received_at,
+  network = '{"uptime_sec":2764800,"interfaces":[{"name":"enp1s0","state":"up","addresses":["192.0.2.21/24","2001:db8::21/64"],"rx_bytes":987654321,"tx_bytes":123456789,"rx_errors":12,"tx_errors":0,"rx_dropped":33,"tx_dropped":0,"rx_bytes_per_sec":48211.5,"tx_bytes_per_sec":1310720,"errors_delta":4},{"name":"wlp2s0","state":"down","addresses":[],"rx_bytes":0,"tx_bytes":0,"rx_errors":0,"tx_errors":0,"rx_dropped":0,"tx_dropped":0,"rx_bytes_per_sec":null,"tx_bytes_per_sec":null,"errors_delta":null}]}'
+  WHERE server_id = 'dev-ubuntu';
+UPDATE snapshots SET agent_version = '0.2.0', clock_synced = 1, swap_total_bytes = 0, swap_used_bytes = 0, auto_updates = '{"mode":"off","scope":null}',
+  logins_state = 'ok', logins_ok_at = received_at,
+  logins = json_object('from_included', json('false'), 'items', json_array(
+    json_object('user', 'carol', 'at', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 days'), 'tty', 'pts/1', 'from', NULL))),
+  network_state = 'ok', network_ok_at = received_at, network = '{"uptime_sec":259200,"interfaces":[]}'
+  WHERE server_id = 'dev-alma';
+UPDATE snapshots SET logins_state = 'failed', logins_ok_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 hours'),
+  logins = '{"from_included":true,"items":[]}', network_state = 'failed',
+  errors = json_insert(errors, '$[#]', json('{"source":"network","message":"IP アドレスを読めない: address family not supported by protocol"}'))
+  WHERE server_id = 'dev-vps';

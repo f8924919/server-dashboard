@@ -21,12 +21,13 @@ import (
 const fixtures = "../../../fixtures/ingest/v1"
 
 func sampleResult() collect.Result {
-	no := false
+	no, synced := false, true
+	var swapTotal, swapUsed, inodes, inodesUsed uint64 = 4, 1, 100, 5
 	return collect.Result{
-		Host: payload.Host{Hostname: "h", OS: "os", Kernel: "k", Arch: "amd64", UptimeSec: 1, RebootRequired: &no},
+		Host: payload.Host{Hostname: "h", OS: "os", Kernel: "k", Arch: "amd64", UptimeSec: 1, RebootRequired: &no, ClockSynced: &synced},
 		Resources: payload.Resources{
-			CPUPercent: 1, Load: [3]float64{0.1, 0.2, 0.3}, MemTotalBytes: 2, MemUsedBytes: 1,
-			Disks: []payload.Disk{{Mount: "/", TotalBytes: 10, UsedBytes: 5}},
+			CPUPercent: 1, Load: [3]float64{0.1, 0.2, 0.3}, MemTotalBytes: 2, MemUsedBytes: 1, SwapTotalBytes: &swapTotal, SwapUsedBytes: &swapUsed,
+			Disks: []payload.Disk{{Mount: "/", TotalBytes: 10, UsedBytes: 5, InodesTotal: &inodes, InodesUsed: &inodesUsed}},
 		},
 	}
 }
@@ -121,14 +122,14 @@ func TestPayloadMatchesFixtures(t *testing.T) {
 			if errs != nil {
 				t.Fatal(errs)
 			}
-			got := marshalValid(t, build(sampleResult(), payload.PackagesField{}, ct, payload.SystemdField{}, testNow))
+			got := marshalValid(t, build(sampleResult(), sections{containers: ct}, testNow))
 			if g, w := shape(got), shape(readFixture(t, c.fixture)); g != w {
 				t.Errorf("形が違う\n got: %s\nwant: %s", g, w)
 			}
 		})
 	}
 	t.Run("両方を省略", func(t *testing.T) {
-		got := marshalValid(t, build(sampleResult(), payload.PackagesField{}, payload.ContainersField{}, payload.SystemdField{}, testNow))
+		got := marshalValid(t, build(sampleResult(), sections{}, testNow))
 		if g, w := shape(got), shape(readFixture(t, "host-only.json")); g != w {
 			t.Errorf("形が違う\n got: %s\nwant: %s", g, w)
 		}
@@ -150,7 +151,7 @@ func TestContainersMatchFixtures(t *testing.T) {
 			ct, errs := collectContainers(context.Background(), config.Config{ContainerRuntime: "docker"}, c.docker)
 			r := sampleResult()
 			r.Errors = errs
-			g := marshalValid(t, build(r, payload.PackagesField{}, ct, payload.SystemdField{}, testNow))
+			g := marshalValid(t, build(r, sections{containers: ct}, testNow))
 			w := readFixture(t, c.fixture)
 			gv, gok := g["containers"]
 			wv, wok := w["containers"]
@@ -206,7 +207,7 @@ func TestFixturesPassAgentValidation(t *testing.T) {
 
 func TestBuildCollectedAtIsUTC(t *testing.T) {
 	jst := time.FixedZone("JST", 9*60*60)
-	p := build(sampleResult(), payload.PackagesField{}, payload.ContainersField{}, payload.SystemdField{}, time.Date(2026, 12, 17, 12, 0, 0, 0, jst))
+	p := build(sampleResult(), sections{}, time.Date(2026, 12, 17, 12, 0, 0, 0, jst))
 	if p.CollectedAt != "2026-12-17T03:00:00Z" {
 		t.Errorf("collected_at = %q", p.CollectedAt)
 	}
@@ -231,7 +232,7 @@ func TestPackagesMatchFixtures(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			p := build(sampleResult(), c.field, payload.ContainersField{}, payload.SystemdField{}, testNow)
+			p := build(sampleResult(), sections{packages: c.field}, testNow)
 			if err := payload.Validate(&p); err != nil {
 				t.Fatal(err)
 			}
@@ -270,7 +271,7 @@ func TestSystemdMatchFixtures(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			g := marshalValid(t, build(sampleResult(), payload.PackagesField{}, payload.ContainersField{}, c.field, testNow))
+			g := marshalValid(t, build(sampleResult(), sections{systemd: c.field}, testNow))
 			w := readFixture(t, c.fixture)
 			gv, gok := g["systemd"]
 			wv, wok := w["systemd"]
@@ -326,5 +327,123 @@ func TestCollectPackagesFailureSendsNullWithReason(t *testing.T) {
 	}
 	if len(errs) != 1 || errs[0].Source != "apt" || !strings.Contains(errs[0].Message, "Could not open lock file") {
 		t.Errorf("errors = %+v", errs)
+	}
+}
+
+// 0.2.0 で足した項目(auto_updates、logins、network)の 3 通りが、fixture と同じ形で出ること。
+func TestMoreInfoMatchFixtures(t *testing.T) {
+	scope, from := "security", "192.0.2.10"
+	full := sampleResult()
+	full.Network = payload.NetworkField{Present: true, Value: &payload.Network{Interfaces: []payload.Interface{
+		{Name: "eth0", State: "up", Addresses: []string{"192.0.2.1/24"}},
+	}}}
+	failed := sampleResult()
+	failed.Network.Present = true
+	cases := []struct {
+		name    string
+		result  collect.Result
+		s       sections
+		fixture string
+	}{
+		{"値", full, sections{
+			autoUpdates: payload.AutoUpdatesField{Present: true, Value: &payload.AutoUpdates{Mode: "apply", Scope: &scope}},
+			logins: payload.LoginsField{Present: true, Value: &payload.Logins{FromIncluded: true, Items: []payload.Login{
+				{User: "alice", At: "2026-12-17T01:23:45Z", TTY: "pts/0", From: &from},
+			}}},
+		}, "full.json"},
+		{"取得失敗", failed, sections{
+			autoUpdates: payload.AutoUpdatesField{Present: true},
+			logins:      payload.LoginsField{Present: true},
+		}, "failures.json"},
+		{"省略", sampleResult(), sections{}, "host-only.json"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			g := marshalValid(t, build(c.result, c.s, testNow))
+			w := readFixture(t, c.fixture)
+			pick := func(m map[string]any, parent, key string) string {
+				if parent != "" {
+					m = m[parent].(map[string]any)
+				}
+				v, ok := m[key]
+				return fmt.Sprintf("%v %s", ok, shape(v))
+			}
+			for _, k := range [][2]string{{"host", "auto_updates"}, {"", "logins"}, {"", "network"}} {
+				if gv, wv := pick(g, k[0], k[1]), pick(w, k[0], k[1]); gv != wv {
+					t.Errorf("%s の形が違う\n got: %s\nwant: %s", k[1], gv, wv)
+				}
+			}
+		})
+	}
+}
+
+// writeWtmp は、amd64 の USER_PROCESS の記録 1 件だけの wtmp を置いた根を返す。
+func writeWtmp(t *testing.T, tail int) collect.System {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "var/log"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b := make([]byte, 384+tail)
+	b[0] = 7
+	copy(b[8:], "pts/0")
+	copy(b[44:], "alice")
+	copy(b[76:], "192.0.2.10")
+	b[340] = 1
+	if err := os.WriteFile(filepath.Join(root, "var/log/wtmp"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return collect.System{Root: root, Arch: "amd64"}
+}
+
+// 設定で送らないと決めた値が、errors も含めて本文のどこにも入らないこと。
+func TestCollectLoginsSetting(t *testing.T) {
+	cases := []struct {
+		setting          string
+		user, from, sect bool
+	}{
+		{"", true, true, true},
+		{config.LoginsFull, true, true, true},
+		{config.LoginsNoSource, true, false, true},
+		{config.LoginsNone, false, false, false},
+	}
+	for _, tail := range []int{0, 1} {
+		for _, c := range cases {
+			t.Run(fmt.Sprintf("%q/%d", c.setting, tail), func(t *testing.T) {
+				f, errs := collectLogins(writeWtmp(t, tail), c.setting)
+				r := sampleResult()
+				r.Errors = errs
+				b, err := json.Marshal(build(r, sections{logins: f}, testNow))
+				if err != nil {
+					t.Fatal(err)
+				}
+				ok := tail == 0
+				for s, want := range map[string]bool{`"alice"`: c.user && ok, "192.0.2.10": c.from && ok, `"logins"`: c.sect, `"logins":null`: c.sect && !ok} {
+					if got := strings.Contains(string(b), s); got != want {
+						t.Errorf("%s があるか = %v, want %v: %s", s, got, want, b)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestCollectLoginsNoWtmpOmits(t *testing.T) {
+	f, errs := collectLogins(collect.System{Root: t.TempDir(), Arch: "amd64"}, "")
+	if f.Present || errs != nil {
+		t.Errorf("wtmp が無ければ省略: %+v %v", f, errs)
+	}
+}
+
+func TestCollectAutoUpdates(t *testing.T) {
+	if f, errs := collectAutoUpdates(context.Background(), collect.System{}, "none"); f.Present || errs != nil {
+		t.Errorf("none なら省略: %+v %v", f, errs)
+	}
+	sys := collect.System{Root: t.TempDir(), Run: func(context.Context, string, ...string) (collect.Output, error) {
+		return collect.Output{}, errors.New("見つからない")
+	}}
+	f, errs := collectAutoUpdates(context.Background(), sys, "apt")
+	if !f.Present || f.Value != nil || len(errs) != 1 || errs[0].Source != "auto_updates" {
+		t.Errorf("取得失敗なら null と errors: %+v %+v", f, errs)
 	}
 }

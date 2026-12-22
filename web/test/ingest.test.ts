@@ -7,6 +7,8 @@ import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import oldFailures from "../../fixtures/ingest/v1/agent-0.1.0/failures.json";
 import oldFull from "../../fixtures/ingest/v1/agent-0.1.0/full.json";
+import v011Failures from "../../fixtures/ingest/v1/agent-0.1.1/failures.json";
+import v011Full from "../../fixtures/ingest/v1/agent-0.1.1/full.json";
 import containersEdge from "../../fixtures/ingest/v1/containers-edge.json";
 import failures from "../../fixtures/ingest/v1/failures.json";
 import full from "../../fixtures/ingest/v1/full.json";
@@ -69,6 +71,8 @@ describe("受け付ける(fixtures)", () => {
 		["failures(packages と containers が null)", failures],
 		["agent-0.1.0/full(health と systemd が無い)", oldFull],
 		["agent-0.1.0/failures", oldFailures],
+		["agent-0.1.1/full(0.2.0 で足した項目が無い)", v011Full],
+		["agent-0.1.1/failures", v011Failures],
 		["podman-unsupported", podman],
 		["runtime-none", runtimeNone],
 		[
@@ -206,6 +210,8 @@ describe("拒否する", () => {
 					mount: "/x",
 					total_bytes: 1,
 					used_bytes: 0,
+					inodes_total: null,
+					inodes_used: null,
 				}))),
 		],
 		[

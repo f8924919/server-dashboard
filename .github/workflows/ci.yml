@@ -47,7 +47,8 @@ jobs:
         run: pnpm deploy:dry-run
 
   agent:
-    runs-on: ubuntu-latest
+    # wtmp の読み方を last と突き合わせるテストがある。26.04 の実行機には last が無い。
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: agent
@@ -130,3 +131,10 @@ jobs:
           t "$UBUNTU" deb useradd
           u() { packaging/test/run.sh "$1" "$2" sysusers arm64 "$RUNNER_TEMP/pkg-rel" "$RUNNER_TEMP/pkg-b"; }
           u "$ORACLELINUX" rpm
+      # wtmp の記録の形などは arch で違うので、arm64 でもテストを通す(amd64 は agent のジョブ)。
+      - name: Go tests (arm64)
+        if: matrix.arch == 'arm64'
+        run: go test ./...
+      # 実行機に直接入れるので、最後に行う。
+      - name: Run under the shipped systemd unit
+        run: sudo packaging/test/systemd-test.sh "$RUNNER_TEMP"/pkg-b/server-agent_*_${{ matrix.arch }}.deb

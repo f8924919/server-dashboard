@@ -6,6 +6,9 @@ export type DiskUsage = {
 	mount: string;
 	total_bytes: number;
 	used_bytes: number;
+	/** inode の総数を持たないファイルシステムか、古いエージェントなら null。 */
+	inodes_total: number | null;
+	inodes_used: number | null;
 };
 export type CollectError = { source: string; message: string };
 
@@ -119,6 +122,50 @@ export type SystemdDetail = {
 	data: (SystemdData & { failed: FailedUnit[] }) | null;
 };
 
+/** OS のパッケージの自動更新の設定。scope は、分からないか、mode が off なら null。 */
+export type AutoUpdates = {
+	mode: "apply" | "download" | "off";
+	scope: "security" | "all" | null;
+};
+
+export type LoginItem = {
+	user: string;
+	at: string;
+	tty: string;
+	/** 接続元。記録に無いか、送らない設定(from_included が false)なら null。 */
+	from: string | null;
+};
+
+export type LoginsDetail = {
+	state: PackagesState;
+	data: {
+		/** この値を受け取った時刻。failed のときは前回の時刻。 */
+		received_at: string;
+		from_included: boolean;
+		items: LoginItem[];
+	} | null;
+};
+
+export type NetworkInterface = {
+	name: string;
+	state: string;
+	addresses: string[];
+	/** 起動からの累計。 */
+	rx_errors: number;
+	tx_errors: number;
+	rx_dropped: number;
+	tx_dropped: number;
+	/** 前回集めてからの平均と、エラーの増えた数。計算できなければ null。 */
+	rx_bytes_per_sec: number | null;
+	tx_bytes_per_sec: number | null;
+	errors_delta: number | null;
+};
+
+export type NetworkDetail = {
+	state: PackagesState;
+	data: { received_at: string; interfaces: NetworkInterface[] } | null;
+};
+
 export type SnapshotSummary = {
 	/** Worker が受け取った時刻。最終受信と Stale の判定に使う。 */
 	received_at: string;
@@ -139,6 +186,10 @@ export type SnapshotSummary = {
 	mem_used_bytes: number;
 	/** 最も使っているマウントの使用率(0〜1)。ディスクが無ければ null。 */
 	disk_used_max_ratio: number | null;
+	/** inode を最も使っているマウントの使用率(0〜1)。分からなければ null。 */
+	inode_used_max_ratio: number | null;
+	/** カーネルの時計が同期しているか。古いエージェントなら null。 */
+	clock_synced: boolean | null;
 	error_count: number;
 	packages: PackagesSummary;
 	containers: ContainersSummary;
@@ -187,6 +238,12 @@ export type ServerDetailResponse = {
 					packages: PackagesDetail;
 					containers: ContainersDetail;
 					systemd: SystemdDetail;
+					/** スワップが無ければ 0、不明なら null。 */
+					swap_total_bytes: number | null;
+					swap_used_bytes: number | null;
+					auto_updates: AutoUpdates | null;
+					logins: LoginsDetail;
+					network: NetworkDetail;
 			  })
 			| null;
 	};
