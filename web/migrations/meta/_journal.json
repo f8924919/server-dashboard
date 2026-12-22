@@ -64,6 +64,13 @@
       "when": 1797896902147,
       "tag": "0008_image_tags",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797909693731,
+      "tag": "0009_snapshots_more_info",
+      "breakpoints": true
     }
   ]
 }

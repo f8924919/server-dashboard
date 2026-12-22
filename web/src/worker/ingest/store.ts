@@ -1,7 +1,8 @@
-import { lt } from "drizzle-orm";
+import { eq, lt } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { metrics, snapshots } from "../db/schema";
-import type { IngestV1 } from "./schema";
+import { type StoredNetwork, withRates } from "./rates";
+import { type IngestV1, storedNetwork } from "./schema";
 
 export const METRICS_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -20,7 +21,7 @@ function diskUsedMaxRatio(
 type SectionState = "ok" | "failed" | "not_collected";
 
 /**
- * payload の packages、containers、systemd(省略、null、オブジェクトの 3 通り)を、列の値にする。
+ * payload の packages、containers、systemd、logins、network(省略、null、オブジェクトの 3 通り)を、列の値にする。
  * - オブジェクト: ok。値を保存する。
  * - null(取得失敗): failed。値は NULL(既存の行では、呼び出し側が上書きしない)。
  * - 省略(未収集): not_collected。前回の値も消す(古い値を今の状態に見せない)。
@@ -34,6 +35,26 @@ export function sectionColumns(
 	}
 	if (value === null) return { state: "failed", json: null, okAt: null };
 	return { state: "ok", json: JSON.stringify(value), okAt: received };
+}
+
+/** 前回集められた network。無いか、壊れていれば null(平均を計算しない)。 */
+async function previousNetwork(
+	d1: D1Database,
+	serverId: string,
+): Promise<{ network: StoredNetwork; receivedAt: Date } | null> {
+	const [row] = await drizzle(d1)
+		.select({ network: snapshots.network, okAt: snapshots.networkOkAt })
+		.from(snapshots)
+		.where(eq(snapshots.serverId, serverId));
+	if (!row?.network || !row.okAt) return null;
+	try {
+		const parsed = storedNetwork.safeParse(JSON.parse(row.network));
+		return parsed.success
+			? { network: parsed.data, receivedAt: new Date(row.okAt) }
+			: null;
+	} catch {
+		return null;
+	}
 }
 
 /** 記録先の serverId は、認証で決まった行のものだけを渡す(payload からは決めない)。 */
@@ -66,10 +87,25 @@ export async function storeIngest(
 		memUsedBytes: resources.mem_used_bytes,
 		disks: JSON.stringify(resources.disks),
 		errors: JSON.stringify(payload.errors ?? []),
+		swapTotalBytes: resources.swap_total_bytes ?? null,
+		swapUsedBytes: resources.swap_used_bytes ?? null,
+		clockSynced: host.clock_synced ?? null,
+		autoUpdates: host.auto_updates ? JSON.stringify(host.auto_updates) : null,
 	};
 	const pk = sectionColumns(payload.packages, received);
 	const ct = sectionColumns(payload.containers, received);
 	const sd = sectionColumns(payload.systemd, received);
+	const lg = sectionColumns(payload.logins, received);
+	const nw = sectionColumns(
+		payload.network &&
+			withRates(
+				await previousNetwork(d1, serverId),
+				payload.network,
+				host.uptime_sec,
+				receivedAt,
+			),
+		received,
+	);
 	const values = {
 		...row,
 		packagesState: pk.state,
@@ -81,6 +117,12 @@ export async function storeIngest(
 		systemdState: sd.state,
 		systemd: sd.json,
 		systemdOkAt: sd.okAt,
+		loginsState: lg.state,
+		logins: lg.json,
+		loginsOkAt: lg.okAt,
+		networkState: nw.state,
+		network: nw.json,
+		networkOkAt: nw.okAt,
 	};
 	// 取得失敗のときは、前回の値とその時刻を残す(docs/spec/ingest-api.md)。
 	const { serverId: _key, ...update } = {
@@ -88,6 +130,8 @@ export async function storeIngest(
 		packagesState: pk.state,
 		containersState: ct.state,
 		systemdState: sd.state,
+		loginsState: lg.state,
+		networkState: nw.state,
 		...(pk.state === "failed"
 			? {}
 			: { packages: pk.json, packagesOkAt: pk.okAt }),
@@ -97,6 +141,10 @@ export async function storeIngest(
 		...(sd.state === "failed"
 			? {}
 			: { systemd: sd.json, systemdOkAt: sd.okAt }),
+		...(lg.state === "failed" ? {} : { logins: lg.json, loginsOkAt: lg.okAt }),
+		...(nw.state === "failed"
+			? {}
+			: { network: nw.json, networkOkAt: nw.okAt }),
 	};
 
 	await db.batch([

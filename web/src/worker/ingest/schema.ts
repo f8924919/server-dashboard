@@ -10,6 +10,9 @@ export const LIMITS = {
 	containerItems: 500,
 	repoDigests: 16,
 	systemdFailed: 100,
+	logins: 5,
+	interfaces: 16,
+	addresses: 16,
 } as const;
 
 export const CONTAINER_HEALTH = ["starting", "healthy", "unhealthy"] as const;
@@ -20,6 +23,12 @@ const timestamp = z.iso.datetime({ offset: true }).max(64);
 const bytes = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const nonNegative = z.number().finite().min(0);
 
+/** OS のパッケージの自動更新の設定(0.2.0 で足した)。 */
+export const autoUpdates = z.object({
+	mode: z.enum(["apply", "download", "off"]),
+	scope: z.enum(["security", "all"]).nullable(),
+});
+
 const host = z.object({
 	hostname: str(253),
 	os: str(256),
@@ -27,12 +36,17 @@ const host = z.object({
 	arch: str(32),
 	uptime_sec: bytes,
 	reboot_required: z.boolean().nullable(),
+	// ここから下の省略は、null(不明)と同じに扱う(docs/spec/ingest-api.md)。
+	clock_synced: z.boolean().nullable().optional(),
+	auto_updates: autoUpdates.nullable().optional(),
 });
 
 const disk = z.object({
 	mount: str(1024),
 	total_bytes: bytes,
 	used_bytes: bytes,
+	inodes_total: bytes.nullable().optional(),
+	inodes_used: bytes.nullable().optional(),
 });
 
 const resources = z.object({
@@ -40,6 +54,8 @@ const resources = z.object({
 	load: z.tuple([nonNegative, nonNegative, nonNegative]),
 	mem_total_bytes: bytes,
 	mem_used_bytes: bytes,
+	swap_total_bytes: bytes.nullable().optional(),
+	swap_used_bytes: bytes.nullable().optional(),
 	disks: z.array(disk).max(LIMITS.disks),
 });
 
@@ -100,6 +116,48 @@ export const systemd = z.object({
 		.max(LIMITS.systemdFailed),
 });
 
+export const logins = z.object({
+	from_included: z.boolean(),
+	items: z
+		.array(
+			z.object({
+				user: str(64),
+				at: timestamp,
+				tty: str(64),
+				from: str(256).nullable(),
+			}),
+		)
+		.max(LIMITS.logins),
+});
+
+const networkInterface = z.object({
+	name: str(32),
+	state: str(32),
+	addresses: z.array(str(64)).max(LIMITS.addresses),
+	rx_bytes: bytes,
+	tx_bytes: bytes,
+	rx_errors: bytes,
+	tx_errors: bytes,
+	rx_dropped: bytes,
+	tx_dropped: bytes,
+});
+
+export const network = z.object({
+	interfaces: z.array(networkInterface).max(LIMITS.interfaces),
+});
+
+/** 保存する network。集めたときの uptime と、前回からの平均を添える(ingest/rates.ts)。 */
+export const storedNetwork = z.object({
+	uptime_sec: bytes,
+	interfaces: z.array(
+		networkInterface.extend({
+			rx_bytes_per_sec: nonNegative.nullable(),
+			tx_bytes_per_sec: nonNegative.nullable(),
+			errors_delta: bytes.nullable(),
+		}),
+	),
+});
+
 const collectError = z.object({ source: str(32), message: str(512) });
 
 /** schema_version 1。知らない項目は捨てる(z.object の既定)。 */
@@ -113,6 +171,8 @@ export const ingestV1 = z.object({
 	packages: packages.nullable().optional(),
 	containers: containers.nullable().optional(),
 	systemd: systemd.nullable().optional(),
+	logins: logins.nullable().optional(),
+	network: network.nullable().optional(),
 	errors: z.array(collectError).max(LIMITS.errors).optional(),
 });
 

@@ -284,14 +284,15 @@ func TestLoginsReadsPreviousFile(t *testing.T) {
 	sys := System{Root: t.TempDir(), Arch: "amd64"}
 	put(t, sys.Root, "var/log/wtmp", wtmp("amd64", login("new", "", t0+100)))
 	put(t, sys.Root, "var/log/wtmp-20260101", wtmp("amd64", login("older", "", t0)))
-	put(t, sys.Root, "var/log/wtmp-20260201", wtmp("amd64", login("p1", "", t0+1), login("p2", "", t0+2)))
+	put(t, sys.Root, "var/log/wtmp-20260201", wtmp("amd64", login("p0", "", t0+1), login("p1", "", t0+1), login("p2", "", t0+2),
+		login("p3", "", t0+3), login("p4", "", t0+4)))
 	put(t, sys.Root, "var/log/wtmp-20260301.gz", "圧縮したものは読まない")
 	past := time.Now().Add(-time.Hour)
 	if err := os.Chtimes(filepath.Join(sys.Root, "var/log/wtmp-20260101"), past, past); err != nil {
 		t.Fatal(err)
 	}
 	l, err := Logins(sys, true)
-	if err != nil || users(l) != "new,p2,p1" {
+	if err != nil || users(l) != "new,p4,p3,p2,p1" {
 		t.Errorf("= %+v %v", l, err)
 	}
 }

@@ -1,10 +1,13 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, getTableColumns } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import type {
+	AutoUpdates,
 	CollectError,
 	ContainerItem,
 	ContainersDetail,
 	DiskUsage,
+	LoginsDetail,
+	NetworkDetail,
 	PackagesDetail,
 	PackageUpdate,
 	ServerDetailResponse,
@@ -25,8 +28,11 @@ import {
 } from "../db/schema";
 import { NEXT_INTERVAL_SEC } from "../ingest/route";
 import {
+	autoUpdates as autoUpdatesSchema,
 	containers as containersSchema,
+	logins as loginsSchema,
 	packages as packagesSchema,
+	storedNetwork as storedNetworkSchema,
 	systemd as systemdSchema,
 } from "../ingest/schema";
 import { checkKey, judge, type Lookups, manifestKey } from "../registry/judge";
@@ -95,7 +101,31 @@ function diskUsedMaxRatio(disks: DiskUsage[]): number | null {
 	return max;
 }
 
-export type SnapshotRow = typeof snapshots.$inferSelect;
+/** inode を最も使っているマウントの使用率。総数が無いものは除く。 */
+function inodeUsedMaxRatio(disks: DiskUsage[]): number | null {
+	let max: number | null = null;
+	for (const d of disks) {
+		if (!d.inodes_total || d.inodes_used == null) continue;
+		const r = Math.min(d.inodes_used / d.inodes_total, 1);
+		if (max === null || r > max) max = r;
+	}
+	return max;
+}
+
+export type FullSnapshotRow = typeof snapshots.$inferSelect;
+
+/** 一覧と更新一覧で読む列。使わない logins と network の JSON は読まない。 */
+const {
+	logins: _logins,
+	loginsOkAt: _loginsOkAt,
+	loginsState: _loginsState,
+	network: _network,
+	networkOkAt: _networkOkAt,
+	networkState: _networkState,
+	...listColumns
+} = getTableColumns(snapshots);
+
+export type SnapshotRow = Pick<FullSnapshotRow, keyof typeof listColumns>;
 
 export const SECURITY_ORDER = (s: boolean | null) =>
 	s === true ? 0 : s === null ? 1 : 2;
@@ -228,6 +258,50 @@ export function readPackages(row: SnapshotRow): PackagesDetail {
 	};
 }
 
+type Section = "ok" | "failed" | "not_collected";
+
+/** 保存した JSON を schema で読む。壊れていれば null。 */
+function parseStored<T>(
+	schema: { safeParse(v: unknown): { success: boolean; data?: T } },
+	json: string | null,
+): T | null {
+	if (json === null) return null;
+	try {
+		const parsed = schema.safeParse(JSON.parse(json));
+		return parsed.success ? (parsed.data ?? null) : null;
+	} catch {
+		return null;
+	}
+}
+
+/** 項目の状態と、読めた値と受信の時刻。考え方は readPackages と同じ。 */
+function readSection<T>(
+	state: Section,
+	value: T | null,
+	okAt: string | null,
+): { state: Section; data: (T & { received_at: string }) | null } {
+	if (state === "not_collected") return { state, data: null };
+	if (value === null || okAt === null) return { state: "failed", data: null };
+	return { state, data: { ...value, received_at: okAt } };
+}
+
+export function readLogins(row: FullSnapshotRow): LoginsDetail {
+	return readSection(
+		row.loginsState,
+		parseStored(loginsSchema, row.logins),
+		row.loginsOkAt,
+	);
+}
+
+export function readNetwork(row: FullSnapshotRow): NetworkDetail {
+	const stored = parseStored(storedNetworkSchema, row.network);
+	return readSection(
+		row.networkState,
+		stored && { interfaces: stored.interfaces },
+		row.networkOkAt,
+	);
+}
+
 /** 判定に使う表を読む。どれも Cron が、使われている参照だけに保つ。 */
 export async function loadLookups(d1: D1Database): Promise<Lookups> {
 	const db = drizzle(d1);
@@ -247,7 +321,12 @@ export async function loadLookups(d1: D1Database): Promise<Lookups> {
 
 /** 一覧と詳細に共通の、スナップショットの値。 */
 function snapshotBase(row: SnapshotRow, latestAgent: string | null) {
-	const disks = parseArray<DiskUsage>(row.disks);
+	const disks = parseArray<DiskUsage>(row.disks).map((d) => ({
+		...d,
+		// 古いエージェントの行には無い。
+		inodes_total: d.inodes_total ?? null,
+		inodes_used: d.inodes_used ?? null,
+	}));
 	const errors = parseArray<CollectError>(row.errors);
 	const base: Omit<SnapshotSummary, "packages" | "containers" | "systemd"> = {
 		received_at: row.receivedAt,
@@ -265,6 +344,8 @@ function snapshotBase(row: SnapshotRow, latestAgent: string | null) {
 		mem_total_bytes: row.memTotalBytes,
 		mem_used_bytes: row.memUsedBytes,
 		disk_used_max_ratio: diskUsedMaxRatio(disks),
+		inode_used_max_ratio: inodeUsedMaxRatio(disks),
+		clock_synced: row.clockSynced,
 		error_count: errors.length,
 	};
 	return { base, disks, errors };
@@ -286,7 +367,7 @@ function toSummary(
 }
 
 function toDetail(
-	row: SnapshotRow,
+	row: FullSnapshotRow,
 	lookups: Lookups,
 	now: Date,
 	latestAgent: string | null,
@@ -299,6 +380,11 @@ function toDetail(
 		packages: readPackages(row),
 		containers: readContainers(row, lookups, now),
 		systemd: readSystemd(row),
+		swap_total_bytes: row.swapTotalBytes,
+		swap_used_bytes: row.swapUsedBytes,
+		auto_updates: parseStored<AutoUpdates>(autoUpdatesSchema, row.autoUpdates),
+		logins: readLogins(row),
+		network: readNetwork(row),
 	};
 }
 
@@ -306,7 +392,7 @@ function toDetail(
 export async function loadEnabled(d1: D1Database) {
 	const [rows, lookups] = await Promise.all([
 		drizzle(d1)
-			.select()
+			.select({ servers, snapshots: listColumns })
 			.from(servers)
 			.leftJoin(snapshots, eq(snapshots.serverId, servers.id))
 			.where(eq(servers.enabled, true))

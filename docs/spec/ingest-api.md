@@ -119,7 +119,7 @@ Content-Type: application/json
 - 次は 0.2.0 で足した項目。古いエージェントは送らない。Worker は、`host`、`resources` の中の項目の省略を `null`(不明)と同じに扱う。
   - `swap_total_bytes`、`swap_used_bytes`: `/proc/meminfo` の `SwapTotal` と、`SwapTotal` − `SwapFree`。スワップが無ければどちらも 0。読めなければ `null`。
   - `disks[].inodes_total`、`inodes_used`: statfs の `f_files` と、`f_files` − `f_ffree`。総数が 0 のファイルシステム(vfat、btrfs)では、どちらも `null`。
-  - `clock_synced`: カーネルの時計が同期しているか。`adjtimex` を読むだけで呼び、`maxerror` が 16 秒より小さければ `true`(`timedatectl` の `NTPSynchronized` と同じ判定)。失敗なら `null`。
+  - `clock_synced`: カーネルの時計が同期しているか。`adjtimex` を読むだけで呼び、`maxerror` が 16 秒より小さければ `true`(`timedatectl` の `NTPSynchronized` と同じ判定)。失敗なら `null` と `errors`(`source` は `clock`)。
   - `auto_updates`: OS のパッケージの自動更新の設定。`mode` は `apply`(自動で入れる)、`download`(取るだけ)、`off`。`scope` は `security`、`all`、`null`(分からないか、`mode` が `off`)。設定だけを見て、実際に成功しているかは見ない。設定の `package_manager` が `none` なら省略する。読めなければ `null` と `errors`(`source` は `auto_updates`)。
     - timer が有効か: `/etc/systemd/system/timers.target.wants/` に、その timer のリンクがあり、`/etc/systemd/system/<timer>` が `/dev/null` へのリンク(mask)でない。
     - apt: `LC_ALL=C apt-config dump`(締め切り 5 秒)で読む。キーは大文字と小文字を区別しない。読めない設定ファイルがあっても終了コードは 0 なので、標準エラーに `Unable to read` があれば読めなかったものとする。apt の標準の仕組み(`/usr/lib/apt/apt.systemd.daily`)だけを見る。

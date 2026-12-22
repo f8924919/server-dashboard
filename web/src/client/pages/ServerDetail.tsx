@@ -6,6 +6,9 @@ import { ApiError, getJson } from "../api";
 import { ErrorFlag, Meter, RebootFlag, StatusBadge } from "../components";
 import { ContainersSection } from "../containers";
 import { bytes, dateTime, duration, ratio, relativeTime } from "../format";
+import { autoUpdatesText, ClockFact, ClockFlag, InodeFlag } from "../health";
+import { LoginsSection } from "../logins";
+import { NetworkSection } from "../network";
 import { PackagesSection } from "../packages";
 import { QueryState } from "../QueryState";
 import { SystemdFlag, SystemdSection } from "../systemd";
@@ -57,6 +60,8 @@ function Detail({ data }: { data: ServerDetailResponse }) {
 					<div className="card-flags">
 						<RebootFlag value={s.reboot_required} />
 						<SystemdFlag systemd={s.systemd} />
+						<ClockFlag snapshot={s} />
+						<InodeFlag value={s.inode_used_max_ratio} />
 						<ErrorFlag count={s.error_count} />
 					</div>
 
@@ -87,6 +92,12 @@ function Detail({ data }: { data: ServerDetailResponse }) {
 							</dd>
 							<dt>収集時刻</dt>
 							<dd>{dateTime(s.collected_at)}(サーバーの時計)</dd>
+							<dt>時計</dt>
+							<dd>
+								<ClockFact snapshot={s} />
+							</dd>
+							<dt>自動更新</dt>
+							<dd>{autoUpdatesText(s.auto_updates)}</dd>
 						</dl>
 					</section>
 
@@ -99,6 +110,7 @@ function Detail({ data }: { data: ServerDetailResponse }) {
 								value={ratio(s.mem_used_bytes, s.mem_total_bytes)}
 								detail={`${bytes(s.mem_used_bytes)} / ${bytes(s.mem_total_bytes)}`}
 							/>
+							<Swap total={s.swap_total_bytes} used={s.swap_used_bytes} />
 							<p>
 								ロードアベレージ: {s.load.map((l) => l.toFixed(2)).join(" / ")}
 								<span className="muted">(1 / 5 / 15 分)</span>
@@ -113,12 +125,13 @@ function Detail({ data }: { data: ServerDetailResponse }) {
 										<th scope="col">使用</th>
 										<th scope="col">容量</th>
 										<th scope="col">使用率</th>
+										<th scope="col">inode</th>
 									</tr>
 								</thead>
 								<tbody>
 									{s.disks.length === 0 ? (
 										<tr>
-											<td colSpan={4} className="muted">
+											<td colSpan={5} className="muted">
 												ディスクの情報がありません。
 											</td>
 										</tr>
@@ -132,6 +145,16 @@ function Detail({ data }: { data: ServerDetailResponse }) {
 													<Meter
 														label={`${d.mount} の使用率`}
 														value={ratio(d.used_bytes, d.total_bytes)}
+													/>
+												</td>
+												<td>
+													<Meter
+														label={`${d.mount} の inode の使用率`}
+														value={
+															d.inodes_total === null || d.inodes_used === null
+																? null
+																: ratio(d.inodes_used, d.inodes_total)
+														}
 													/>
 												</td>
 											</tr>
@@ -168,6 +191,10 @@ function Detail({ data }: { data: ServerDetailResponse }) {
 						</section>
 					)}
 
+					<NetworkSection network={s.network} errors={s.errors} />
+
+					<LoginsSection logins={s.logins} errors={s.errors} />
+
 					<PackagesSection packages={s.packages} errors={s.errors} />
 
 					<ContainersSection containers={s.containers} errors={s.errors} />
@@ -176,5 +203,23 @@ function Detail({ data }: { data: ServerDetailResponse }) {
 				</>
 			)}
 		</article>
+	);
+}
+
+function Swap({ total, used }: { total: number | null; used: number | null }) {
+	if (total === null || used === null) {
+		return (
+			<p>
+				スワップ: <span className="muted">不明</span>
+			</p>
+		);
+	}
+	if (total === 0) return <p>スワップ: なし</p>;
+	return (
+		<Meter
+			label="スワップ"
+			value={ratio(used, total)}
+			detail={`${bytes(used)} / ${bytes(total)}`}
+		/>
 	);
 }
