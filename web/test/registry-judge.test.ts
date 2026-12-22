@@ -345,6 +345,22 @@ describe("新しい版のタグ", () => {
 			newer_note: "タグの一覧を読んでいる途中",
 		});
 	});
+	it("接尾辞に数字があれば、比べていない版があると添える", () => {
+		const ref = "docker.io/library/nginx:1.27.0-alpine3.20";
+		const i = pinned({ image: "nginx:1.27.0-alpine3.20" });
+		const c = check({ ref, headDigest: L });
+		expect(run(i, c, [], [tag({ ref })])).toMatchObject({
+			status: "latest",
+			newer: null,
+			newer_note: "接尾辞の違う版は比べていない",
+		});
+	});
+	it("一覧を調べる前に同じタグの確認が失敗したら、その理由を添える", () => {
+		expect(
+			run(pinned(), check({ ref: V, headDigest: L, error: "not_found" }))
+				.newer_note,
+		).toBe("レジストリに見つからない");
+	});
 	it("1 回の失敗では、理由を添えない", () => {
 		expect(
 			run(pinned(), same, [], [tag({ error: "network" })]).newer_note,

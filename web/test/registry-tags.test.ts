@@ -304,6 +304,7 @@ describe("間隔と上限", () => {
 		["読み切った", null, TAG_RECHECK_MS],
 		["見つからない", 404, TAG_RECHECK_MS],
 		["失敗した", 500, TAG_RETRY_MS],
+		["回数制限の", 429, TAG_CONTINUE_MS],
 	];
 	it.each(cases)("%s ときの間隔", async (_, status, interval) => {
 		await use(APP);
@@ -343,6 +344,29 @@ describe("間隔と上限", () => {
 		}
 		expect([...new Set(seen)].sort()).toEqual(["a", "b", "c", "d"]);
 		for (const ref of refs) expect((await row(ref))?.newer).toBe("1.0.1");
+	});
+
+	it("途中で止められても、それまでに調べた参照の結果が残る", async () => {
+		await use("ghcr.io/ex/a:1.0.0");
+		await use("ghcr.io/ex/b:1.0.0");
+		const r = new FakeRegistry();
+		r.lists.set("ghcr.io/ex/a", ["1.0.0", "1.0.1"]);
+		let stopped = () => {};
+		const reached = new Promise<void>((ok) => {
+			stopped = ok;
+		});
+		// b の要求が返ってこない(CPU の上限で止められたのと同じく、後の処理が動かない)。
+		void runTagChecks(
+			env.DB,
+			(req) => {
+				if (!decodeURIComponent(req.url).includes("ex/b")) return r.fetch(req);
+				stopped();
+				return new Promise<Response>(() => {});
+			},
+			T0,
+		);
+		await reached;
+		expect((await row("ghcr.io/ex/a:1.0.0"))?.newer).toBe("1.0.1");
 	});
 
 	it("回数制限を返したレジストリには、その回はもう送らない", async () => {

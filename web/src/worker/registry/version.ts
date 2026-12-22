@@ -12,6 +12,8 @@ export type VersionTag = {
 	numbers: number[];
 	/** 先頭の v。無ければ空。 */
 	prefix: string;
+	/** 接尾辞に数字がある(-alpine3.20、-ls510 など)。接尾辞ごと変わる新しい版は、見つけられない。 */
+	suffixHasNumber: boolean;
 };
 
 /** 版を固定したタグとして比べられる形なら読む。latest、数字 1 個、開発版などは null。 */
@@ -21,7 +23,12 @@ export function parseVersionTag(tag: string): VersionTag | null {
 	const [, prefix = "", digits = "", suffix = ""] = m;
 	if (PRERELEASE_RE.test(suffix)) return null;
 	const numbers = digits.split(".").map(Number);
-	return { shape: `${prefix}\n${numbers.length}\n${suffix}`, numbers, prefix };
+	return {
+		shape: `${prefix}\n${numbers.length}\n${suffix}`,
+		numbers,
+		prefix,
+		suffixHasNumber: /\d/.test(suffix),
+	};
 }
 
 /** 数字を左から比べる。同じ形どうしで使う。 */

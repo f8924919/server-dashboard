@@ -46,7 +46,9 @@ export type Target = {
 };
 
 function intervalOf(error: TagCheckError | null): number {
-	if (error === "incomplete") return TAG_CONTINUE_MS;
+	// ghcr.io の 429 には一瞬だけのものがあるので、次の回に続ける。
+	if (error === "incomplete" || error === "rate_limited")
+		return TAG_CONTINUE_MS;
 	if (error === null || error === "unauthorized" || error === "not_found")
 		return TAG_RECHECK_MS;
 	return TAG_RETRY_MS;
@@ -178,6 +180,13 @@ async function gatherTargets(d1: D1Database, now: Date): Promise<Target[]> {
 	return [...targets.values()];
 }
 
+async function save(d1: D1Database, r: ImageTag): Promise<void> {
+	await drizzle(d1)
+		.insert(imageTags)
+		.values(r)
+		.onConflictDoUpdate({ target: imageTags.ref, set: r });
+}
+
 /** 1 回の Cron の処理。外への要求は fetcher だけを通す。 */
 export async function runTagChecks(
 	d1: D1Database,
@@ -209,7 +218,7 @@ export async function runTagChecks(
 	const client = new RegistryClient(fetcher, budget, credentials);
 	/** 回数制限(429)を返したレジストリには、この回はもう送らない。 */
 	const limited = new Set<Registry>();
-	const results: ImageTag[] = [];
+	let checked = 0;
 	for (const t of due) {
 		if (limited.has(t.registry)) continue;
 		const saved =
@@ -224,24 +233,9 @@ export async function runTagChecks(
 			throw e;
 		}
 		if (r.error === "rate_limited") limited.add(t.registry);
-		results.push(r);
+		await save(d1, r); // 途中で止められても進むよう、参照ごとに書く
+		checked++;
 	}
 
-	if (results.length > 0) {
-		await d1
-			.prepare(
-				`INSERT INTO image_tags (ref, newer, comparable, cursor, ok_at, checked_at, error)
-				SELECT json_extract(value, '$.ref'), json_extract(value, '$.newer'),
-					json_extract(value, '$.comparable'), json_extract(value, '$.cursor'),
-					json_extract(value, '$.okAt'), json_extract(value, '$.checkedAt'),
-					json_extract(value, '$.error')
-				FROM json_each(?1) WHERE true
-				ON CONFLICT (ref) DO UPDATE SET
-					newer = excluded.newer, comparable = excluded.comparable, cursor = excluded.cursor,
-					ok_at = excluded.ok_at, checked_at = excluded.checked_at, error = excluded.error`,
-			)
-			.bind(JSON.stringify(results))
-			.run();
-	}
-	return { checked: results.length, due: due.length, used: client.used };
+	return { checked: checked, due: due.length, used: client.used };
 }

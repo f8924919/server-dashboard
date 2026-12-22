@@ -15,7 +15,7 @@ import {
 	type RefProblem,
 	sameRepoDigests,
 } from "./ref";
-import { parseVersionTag } from "./version";
+import { parseVersionTag, type VersionTag } from "./version";
 
 /** タグの digest をこれより前に確かめたなら、確かめた時刻を添える。 */
 export const STALE_CHECK_MS = 24 * 60 * 60 * 1000;
@@ -88,26 +88,36 @@ export function judge(
 	if (local.size === 0) return { ...unknown("取得元が違う"), ...none };
 
 	const result = judgeDigest(item, p, local, arch, lookups, now);
-	if (!parseVersionTag(p.tag)) return { ...result, ...none };
+	const version = parseVersionTag(p.tag);
+	if (!version) return { ...result, ...none };
 	const row = lookups.tags.get(p.ref);
 	if (!row) {
-		// 同じタグの確認ができていない間は、タグの一覧も調べない。その理由は result が示す。
+		// 同じタグの確認ができていない間は、タグの一覧も調べない。その理由は result が示すか、ここで添える。
 		const waiting = result.status === "latest" || result.status === "available";
 		return {
 			...result,
 			newer: null,
-			newer_note: waiting ? "確認待ち" : null,
+			newer_note: waiting ? (result.reason ?? "確認待ち") : null,
 		};
 	}
-	return { ...result, newer: row.newer, newer_note: tagsNote(row, now) };
+	return {
+		...result,
+		newer: row.newer,
+		newer_note: tagsNote(row, version, now),
+	};
 }
 
 /** 一番新しい版を確かめられていない理由。確かめられていれば null。 */
-function tagsNote(row: ImageTag, now: Date): string | null {
+function tagsNote(
+	row: ImageTag,
+	version: VersionTag,
+	now: Date,
+): string | null {
 	if (!row.okAt || now.getTime() - Date.parse(row.okAt) > STALE_TAGS_MS) {
 		return row.error ? TAG_REASONS[row.error] : "確認が古い";
 	}
-	return row.comparable ? null : "比べられるタグが無い";
+	if (!row.comparable) return "比べられるタグが無い";
+	return version.suffixHasNumber ? "接尾辞の違う版は比べていない" : null;
 }
 
 /** 同じタグの新しいイメージがあるか(仕様の「判定(読むとき)」の表の、「取得元が違う」より下)。 */
