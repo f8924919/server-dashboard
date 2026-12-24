@@ -6,6 +6,8 @@ import type {
 	ContainerItem,
 	ContainersDetail,
 	DiskUsage,
+	ListenerItem,
+	ListenersDetail,
 	LoginsDetail,
 	NetworkDetail,
 	PackagesDetail,
@@ -17,6 +19,7 @@ import type {
 	SnapshotSummary,
 	SystemdDetail,
 } from "../../shared/api";
+import { isLocalOnly } from "../../shared/listeners";
 import { hasUpdate } from "../../shared/updates";
 import { agentUpdate, loadAgentRelease, toInfo } from "../agentRelease";
 import {
@@ -30,6 +33,7 @@ import { NEXT_INTERVAL_SEC } from "../ingest/route";
 import {
 	autoUpdates as autoUpdatesSchema,
 	containers as containersSchema,
+	listeners as listenersSchema,
 	logins as loginsSchema,
 	packages as packagesSchema,
 	storedNetwork as storedNetworkSchema,
@@ -114,7 +118,7 @@ function inodeUsedMaxRatio(disks: DiskUsage[]): number | null {
 
 export type FullSnapshotRow = typeof snapshots.$inferSelect;
 
-/** 一覧と更新一覧で読む列。使わない logins と network の JSON は読まない。 */
+/** 一覧と更新一覧で読む列。使わない logins、network、listeners の JSON は読まない。 */
 const {
 	logins: _logins,
 	loginsOkAt: _loginsOkAt,
@@ -122,6 +126,9 @@ const {
 	network: _network,
 	networkOkAt: _networkOkAt,
 	networkState: _networkState,
+	listeners: _listeners,
+	listenersOkAt: _listenersOkAt,
+	listenersState: _listenersState,
 	...listColumns
 } = getTableColumns(snapshots);
 
@@ -302,6 +309,24 @@ export function readNetwork(row: FullSnapshotRow): NetworkDetail {
 	);
 }
 
+/** 詳細の並び: ほかの機器から届きうるもの、TCP、ポートの順。 */
+function compareListeners(a: ListenerItem, b: ListenerItem): number {
+	return (
+		Number(isLocalOnly(a.addresses)) - Number(isLocalOnly(b.addresses)) ||
+		byText(a.protocol, b.protocol) ||
+		a.port - b.port
+	);
+}
+
+export function readListeners(row: FullSnapshotRow): ListenersDetail {
+	const stored = parseStored(listenersSchema, row.listeners);
+	return readSection(
+		row.listenersState,
+		stored && { items: [...stored.items].sort(compareListeners) },
+		row.listenersOkAt,
+	);
+}
+
 /** 判定に使う表を読む。どれも Cron が、使われている参照だけに保つ。 */
 export async function loadLookups(d1: D1Database): Promise<Lookups> {
 	const db = drizzle(d1);
@@ -385,6 +410,7 @@ function toDetail(
 		auto_updates: parseStored<AutoUpdates>(autoUpdatesSchema, row.autoUpdates),
 		logins: readLogins(row),
 		network: readNetwork(row),
+		listeners: readListeners(row),
 	};
 }
 

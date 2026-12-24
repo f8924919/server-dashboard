@@ -13,6 +13,7 @@ export const LIMITS = {
 	logins: 5,
 	interfaces: 16,
 	addresses: 16,
+	listeners: 200,
 } as const;
 
 export const CONTAINER_HEALTH = ["starting", "healthy", "unhealthy"] as const;
@@ -158,6 +159,21 @@ export const storedNetwork = z.object({
 	),
 });
 
+/** 待ち受けているポート(0.3.0 で足した)。 */
+export const listeners = z.object({
+	items: z
+		.array(
+			z.object({
+				protocol: z.enum(["tcp", "udp"]),
+				port: z.number().int().min(1).max(65535),
+				addresses: z.array(str(64)).min(1).max(LIMITS.addresses),
+				unit: str(256).nullable(),
+				container: anyStr.nullable(),
+			}),
+		)
+		.max(LIMITS.listeners),
+});
+
 const collectError = z.object({ source: str(32), message: str(512) });
 
 /** schema_version 1。知らない項目は捨てる(z.object の既定)。 */
@@ -173,6 +189,7 @@ export const ingestV1 = z.object({
 	systemd: systemd.nullable().optional(),
 	logins: logins.nullable().optional(),
 	network: network.nullable().optional(),
+	listeners: listeners.nullable().optional(),
 	errors: z.array(collectError).max(LIMITS.errors).optional(),
 });
 

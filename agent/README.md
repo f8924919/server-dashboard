@@ -2,7 +2,7 @@
 
 各サーバーで動き、ホストの情報とリソースを集めて、server-dashboard の Worker に送るエージェントです。systemd の timer から 5 分ごとに起動し、1 回集めて送って終わります。取り込み API の形は [`docs/spec/ingest-api.md`](../docs/spec/ingest-api.md) にあります。
 
-今の版が集めるもの: ホストの情報(OS、カーネル、稼働時間、再起動が必要か)、CPU、ロードアベレージ、メモリ、スワップ、ローカルのディスク(容量と inode)、時計の同期、OS の自動更新の設定、ネットワーク(IP アドレス、通信量、エラー)、直近のログイン 5 件(ユーザー名、接続元、時刻)、失敗した systemd の unit、更新できる OS パッケージ(apt、dnf)、Docker のコンテナの一覧(停止中を含む)。Podman のコンテナは、まだ集めません(「未対応」と送ります)。
+今の版が集めるもの: ホストの情報(OS、カーネル、稼働時間、再起動が必要か)、CPU、ロードアベレージ、メモリ、スワップ、ローカルのディスク(容量と inode)、時計の同期、OS の自動更新の設定、ネットワーク(IP アドレス、通信量、エラー)、待ち受けているポート(TCP と UDP。サービスかコンテナの名前)、直近のログイン 5 件(ユーザー名、接続元、時刻)、失敗した systemd の unit、更新できる OS パッケージ(apt、dnf)、Docker のコンテナの一覧(停止中を含む)。Podman のコンテナは、まだ集めません(「未対応」と送ります)。
 
 ## 導入(root で行う)
 
@@ -103,6 +103,7 @@ Ubuntu は `apt install ./server-agent_X.Y.Z-1_amd64.deb`。
 
 - 設定に新しい項目(`docker_socket` など)を書くのは、新しい版を入れた後にします。古い版は知らない項目のある設定を読まず、送りません。
 - 0.2.0 からは、直近のログインのユーザー名と接続元を既定で送ります。送りたくないサーバーでは、先に `systemctl stop server-agent.timer` で止め、新しい版を入れ、設定に `logins` を書いてから `systemctl start server-agent.timer` で戻します。
+- 0.3.0 からは、待ち受けているポートを送ります。出ている内容は、サーバーで `sudo ss -tulnp --cgroup` と見比べて確かめます(`--cgroup` の無い版では外します)。
 - 0.2.0 からの項目が unit の制限の下で集まるかは、次の送信の後、ダッシュボードの詳細に「収集エラー」が出ていないことで確かめます。手で動かす `-dry-run` には unit の制限が掛からないので、これの代わりにはなりません。
 - 更新したら、`journalctl -u server-agent.service` で送れていることを見ます。
 - 同じ版を入れ直すときは、`dnf reinstall ./…rpm`、`apt install --reinstall ./…deb` を使います(`dnf install` は同じ版では何もしません)。
@@ -180,4 +181,9 @@ echo '{"container_runtime":"none","package_manager":"none"}' > /tmp/agent.json &
 - 失敗した systemd の unit は、`LC_ALL=C systemctl list-units --state=failed --all --output=json` で読みます(system bus を通るので、専用ユーザーのままで読めます)。10 秒で打ち切り、失敗したら `systemd` を `null` として理由を `errors` に書きます。`--output=json` は systemd 246 から使えるので、それより古い systemd(例: Ubuntu 20.04、EL8)では毎回「取得失敗」になります。systemd で動いていないサーバーでは送りません。
 - 直近のログインは `/var/log/wtmp`(足りなければ、回転した直前の 1 つ)から読みます。端末を開かない ssh(`scp`、コマンドだけの実行)と `sudo`、`su` は記録に残らないので出ません。tmux のペインの記録は除きます。`wtmp` の無いサーバーでは送りません。OS の更新などでログインの記録が別の仕組みに移り(Ubuntu 26.04 では `last` が標準で入らなくなっているので、24.04 から上げるときは確かめます)、古い `wtmp` だけが残ったサーバーでは、古いログインが出続けます(時刻で見分けます。そのときは `logins` を `none` にします)。root なら記録を消せるので、侵入の検知には使えません。設定を `no_source` に変えても、次にログインを集められるまでは、前に送った接続元がダッシュボードに残ります。
 - 自動更新は、apt の標準の仕組み(`apt-daily.timer`、`unattended-upgrades`)か `dnf-automatic` の設定だけを見ます。実際に更新が成功しているかは見ません。別の仕組み(cron など)や dnf5 の自動更新は「なし」と出ます。
-- IP アドレスを読むため、unit で `AF_NETLINK` を許しています。権限(capability)は空なので、ネットワークの設定は変えられません。
+- 待ち受けているポートは、`ss` と同じ仕組み(netlink の sock_diag)でカーネルに問い合わせます。
+  - サービスの名前は、socket を作ったプロセスの systemd の unit です。プロセス名は、権限を広げないと読めないので集めません。SSH でログインして手で動かしたもの(Podman の公開ポートなど)は `session-N.scope` と出ます。
+  - コンテナの名前が付くのは Docker だけです。
+  - ファイアウォール(firewalld、ufw、クラウドの側の設定)は見ません。
+  - 最初の問い合わせで、カーネルが診断用のモジュール(`tcp_diag`、`udp_diag`)を読み込むことがあります(`ss` を実行したときと同じです)。
+- IP アドレスと待ち受けているポートを読むため、unit で `AF_NETLINK` を許しています。権限(capability)は空なので、ネットワークの設定は変えられません。

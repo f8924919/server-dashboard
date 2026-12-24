@@ -127,3 +127,23 @@ UPDATE snapshots SET logins_state = 'failed', logins_ok_at = strftime('%Y-%m-%dT
   logins = '{"from_included":true,"items":[]}', network_state = 'failed',
   errors = json_insert(errors, '$[#]', json('{"source":"network","message":"IP アドレスを読めない: address family not supported by protocol"}'))
   WHERE server_id = 'dev-vps';
+
+-- 0.3.0 で足した、待ち受けているポート。ubuntu はすべての種類、alma は UDP だけ取れず 0 件、vps は取得に失敗(前回の値あり)。
+UPDATE snapshots SET listeners_state = 'ok', listeners_ok_at = received_at,
+  listeners = json_object('items', json_array(
+    json_object('protocol', 'tcp', 'port', 22, 'addresses', json_array('0.0.0.0', '::'), 'unit', 'ssh.service', 'container', NULL),
+    json_object('protocol', 'tcp', 'port', 5432, 'addresses', json_array('127.0.0.1', '::1'), 'unit', 'postgresql.service', 'container', NULL),
+    json_object('protocol', 'tcp', 'port', 8080, 'addresses', json_array('0.0.0.0', '::'), 'unit', 'docker.service', 'container', 'app-web-1'),
+    json_object('protocol', 'tcp', 'port', 9100, 'addresses', json_array('192.0.2.21', '2001:db8::21', '127.0.0.1'), 'unit', 'session-5.scope', 'container', NULL),
+    json_object('protocol', 'tcp', 'port', 9443, 'addresses', json_array('::'), 'unit', 'docker-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.scope', 'container', NULL),
+    json_object('protocol', 'udp', 'port', 41641, 'addresses', json_array('0.0.0.0'), 'unit', 'tailscaled.service', 'container', NULL),
+    json_object('protocol', 'udp', 'port', 53, 'addresses', json_array('127.0.0.53'), 'unit', 'systemd-resolved.service', 'container', NULL),
+    json_object('protocol', 'tcp', 'port', 2049, 'addresses', json_array('0.0.0.0'), 'unit', NULL, 'container', NULL)))
+  WHERE server_id = 'dev-ubuntu';
+UPDATE snapshots SET listeners_state = 'ok', listeners_ok_at = received_at, listeners = '{"items":[]}',
+  errors = json_insert(errors, '$[#]', json('{"source":"listeners","message":"udp の待ち受けを読めない: no such file or directory"}'))
+  WHERE server_id = 'dev-alma';
+UPDATE snapshots SET listeners_state = 'failed', listeners_ok_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 hours'),
+  listeners = '{"items":[{"protocol":"tcp","port":22,"addresses":["0.0.0.0","::"],"unit":"sshd.service","container":null}]}',
+  errors = json_insert(errors, '$[#]', json('{"source":"listeners","message":"tcp の待ち受けを読めない: address family not supported by protocol"}'))
+  WHERE server_id = 'dev-vps';

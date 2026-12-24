@@ -141,4 +141,4 @@ jobs:
         run: go test ./...
       # 実行機に直接入れるので、最後に行う。
       - name: Run under the shipped systemd unit
-        run: sudo packaging/test/systemd-test.sh "$RUNNER_TEMP"/pkg-b/server-agent_*_${{ matrix.arch }}.deb
+        run: sudo packaging/test/systemd-test.sh "$RUNNER_TEMP"/pkg-b/server-agent_*_${{ matrix.arch }}.deb "$UBUNTU"

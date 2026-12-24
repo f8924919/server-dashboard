@@ -166,6 +166,21 @@ export type NetworkDetail = {
 	data: { received_at: string; interfaces: NetworkInterface[] } | null;
 };
 
+export type ListenerItem = {
+	protocol: "tcp" | "udp";
+	port: number;
+	addresses: string[];
+	/** socket を作った systemd の unit。分からなければ null。 */
+	unit: string | null;
+	/** Docker のコンテナの名前。コンテナのものでなければ null。 */
+	container: string | null;
+};
+
+export type ListenersDetail = {
+	state: PackagesState;
+	data: { received_at: string; items: ListenerItem[] } | null;
+};
+
 export type SnapshotSummary = {
 	/** Worker が受け取った時刻。最終受信と Stale の判定に使う。 */
 	received_at: string;
@@ -244,6 +259,7 @@ export type ServerDetailResponse = {
 					auto_updates: AutoUpdates | null;
 					logins: LoginsDetail;
 					network: NetworkDetail;
+					listeners: ListenersDetail;
 			  })
 			| null;
 	};

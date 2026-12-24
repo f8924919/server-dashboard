@@ -207,7 +207,7 @@ describe("通信量の平均", () => {
 });
 
 describe("一覧", () => {
-	it("時計と inode だけを出し、ログインとネットワークの列を読まない", async () => {
+	it("時計と inode だけを出し、ログイン、ネットワーク、待ち受けの列を読まない", async () => {
 		const s = await server();
 		await s.ingest(full);
 		const sqls: string[] = [];
@@ -228,13 +228,19 @@ describe("一覧", () => {
 		const snap = list.servers.find((x) => x.id === s.id)?.snapshot;
 		expect(snap).toMatchObject({ clock_synced: true });
 		expect(snap?.inode_used_max_ratio).toBeCloseTo(547323 / 16384000, 9);
-		for (const k of ["logins", "network", "auto_updates", "swap_total_bytes"]) {
+		for (const k of [
+			"logins",
+			"network",
+			"listeners",
+			"auto_updates",
+			"swap_total_bytes",
+		]) {
 			expect(snap).not.toHaveProperty(k);
 		}
 		await get("/api/updates", e);
 		const reads = sqls.filter((q) => q.includes('"snapshots"'));
 		expect(reads).toHaveLength(2);
-		for (const q of reads) expect(q).not.toMatch(/"(logins|network)/);
+		for (const q of reads) expect(q).not.toMatch(/"(logins|network|listeners)/);
 	});
 });
 
