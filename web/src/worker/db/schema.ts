@@ -109,6 +109,16 @@ export const snapshots = sqliteTable("snapshots", {
 	network: text("network"),
 	/** network を保存した受信の時刻。平均の計算にも使う。 */
 	networkOkAt: text("network_ok_at"),
+	/** 待ち受けているポートの状態。考え方は packagesState と同じ。 */
+	listenersState: text("listeners_state", {
+		enum: ["ok", "failed", "not_collected"],
+	})
+		.notNull()
+		.default("not_collected"),
+	/** JSON: { items[] }。 */
+	listeners: text("listeners"),
+	/** listeners を保存した受信の時刻。 */
+	listenersOkAt: text("listeners_ok_at"),
 });
 
 /** 受信ごとのリソースの値。7 日で消す。 */

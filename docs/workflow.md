@@ -82,4 +82,3 @@ PR と `main` への push で動かす。
 
 - Podman への対応(AlmaLinux)
 - OS のサポート期限の表示
-- 待ち受けているポートの表示

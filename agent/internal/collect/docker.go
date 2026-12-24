@@ -8,7 +8,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -30,7 +32,8 @@ const (
 
 // Docker は、Docker Engine API(GET だけ)でコンテナの一覧を集める。停止中のコンテナも含む。
 // API の版はパスで固定せず、daemon の版で答えさせる(docs/spec/ingest-api.md)。
-func Docker(ctx context.Context, socket string) (*payload.Containers, error) {
+// 2 つ目の戻り値は、待ち受けているポートにコンテナの名前を付けるための対応で、本文には入れない。
+func Docker(ctx context.Context, socket string) (*payload.Containers, *ContainerNames, error) {
 	ctx, cancel := context.WithTimeout(ctx, DockerTimeout)
 	defer cancel()
 	d := &dockerClient{socket: socket, http: &http.Client{
@@ -76,6 +79,13 @@ type dockerInspect struct {
 	} `json:"State"`
 	// RestartCount は State の中でなく、最上位にある。
 	RestartCount uint64 `json:"RestartCount"`
+	// Ports は、キーが「80/tcp」の形。公開していなければ値が null。
+	NetworkSettings struct {
+		Ports map[string][]struct {
+			HostIP   string `json:"HostIp"`
+			HostPort string `json:"HostPort"`
+		} `json:"Ports"`
+	} `json:"NetworkSettings"`
 }
 
 // dockerImage は、GET /images/{id}/json のうち使う項目。
@@ -85,13 +95,14 @@ type dockerImage struct {
 
 var errNotFound = errors.New("見つからない")
 
-func (d *dockerClient) collect(ctx context.Context) (*payload.Containers, error) {
+func (d *dockerClient) collect(ctx context.Context) (*payload.Containers, *ContainerNames, error) {
 	var list []dockerList
 	if err := d.get(ctx, "/containers/json?all=1", &list); err != nil {
-		return nil, d.wrap("コンテナの一覧", err)
+		return nil, nil, d.wrap("コンテナの一覧", err)
 	}
 	items := make([]payload.Container, 0, len(list))
 	digests := map[string][]string{}
+	names := &ContainerNames{byID: map[string]string{}, byPort: map[endpoint]string{}}
 	for _, l := range list {
 		var in dockerInspect
 		err := d.get(ctx, "/containers/"+url.PathEscape(l.ID)+"/json", &in)
@@ -99,7 +110,7 @@ func (d *dockerClient) collect(ctx context.Context) (*payload.Containers, error)
 			continue // 一覧の後に消えた
 		}
 		if err != nil {
-			return nil, d.wrap("コンテナの詳細", err)
+			return nil, nil, d.wrap("コンテナの詳細", err)
 		}
 		ds, ok := digests[in.Image]
 		if !ok {
@@ -109,7 +120,7 @@ func (d *dockerClient) collect(ctx context.Context) (*payload.Containers, error)
 			case errors.Is(err, errNotFound):
 				ds = []string{}
 			case err != nil:
-				return nil, d.wrap("イメージの詳細", err)
+				return nil, nil, d.wrap("イメージの詳細", err)
 			default:
 				ds = img.RepoDigests
 				if ds == nil {
@@ -119,8 +130,40 @@ func (d *dockerClient) collect(ctx context.Context) (*payload.Containers, error)
 			digests[in.Image] = ds
 		}
 		items = append(items, toContainer(in, ds))
+		names.add(l.ID, in)
 	}
-	return &payload.Containers{Runtime: "docker", Supported: true, Items: items}, nil
+	return &payload.Containers{Runtime: "docker", Supported: true, Items: items}, names, nil
+}
+
+// endpoint は、待ち受けている 1 つのプロトコル、アドレス、ポート。
+type endpoint struct {
+	proto string
+	addr  netip.Addr
+	port  uint16
+}
+
+// ContainerNames は、コンテナの ID と、公開しているポートから、コンテナの名前を引く。
+type ContainerNames struct {
+	byID   map[string]string
+	byPort map[endpoint]string
+}
+
+func (n *ContainerNames) add(id string, in dockerInspect) {
+	name := printable(strings.TrimPrefix(in.Name, "/"))
+	n.byID[id] = name
+	for key, binds := range in.NetworkSettings.Ports {
+		_, proto, _ := strings.Cut(key, "/")
+		for _, b := range binds {
+			// routed のネットワークでは HostPort が空。その場合、ホストでは待ち受けていない。
+			port, err := strconv.ParseUint(b.HostPort, 10, 16)
+			if err != nil || port == 0 {
+				continue
+			}
+			if addr, err := netip.ParseAddr(b.HostIP); err == nil {
+				n.byPort[endpoint{proto, addr.Unmap(), uint16(port)}] = name
+			}
+		}
+	}
 }
 
 func toContainer(in dockerInspect, digests []string) payload.Container {

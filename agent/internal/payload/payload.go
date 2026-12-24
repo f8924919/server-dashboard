@@ -19,6 +19,7 @@ type Payload struct {
 	Systemd       SystemdField    `json:"systemd,omitzero"`
 	Logins        LoginsField     `json:"logins,omitzero"`
 	Network       NetworkField    `json:"network,omitzero"`
+	Listeners     ListenersField  `json:"listeners,omitzero"`
 	Errors        []CollectError  `json:"errors,omitempty"`
 }
 
@@ -95,6 +96,21 @@ type Interface struct {
 	TxDropped uint64   `json:"tx_dropped"`
 }
 
+// Listeners は、待ち受けているポート。
+type Listeners struct {
+	Items []Listener `json:"items"`
+}
+
+// Listener は、待ち受けているポート 1 つ。Unit は socket を作った systemd の unit で、分からなければ nil。
+// Container は Docker のコンテナの名前で、コンテナのものでなければ nil。
+type Listener struct {
+	Protocol  string   `json:"protocol"`
+	Port      uint16   `json:"port"`
+	Addresses []string `json:"addresses"`
+	Unit      *string  `json:"unit"`
+	Container *string  `json:"container"`
+}
+
 // Containers は、コンテナの実行環境と一覧。
 type Containers struct {
 	Runtime   string      `json:"runtime"`
@@ -148,6 +164,9 @@ type LoginsField = Section[Logins]
 
 // NetworkField は、network の項目。
 type NetworkField = Section[Network]
+
+// ListenersField は、listeners の項目。
+type ListenersField = Section[Listeners]
 
 // Systemd は、system の unit のうち failed のもの。
 type Systemd struct {

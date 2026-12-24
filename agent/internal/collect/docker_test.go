@@ -96,7 +96,7 @@ func TestDockerCollects(t *testing.T) {
 	var f fakeEngine
 	sock := f.serve(t, engine)
 
-	c, err := Docker(context.Background(), sock)
+	c, _, err := Docker(context.Background(), sock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestDockerHealthAndRestartCount(t *testing.T) {
 			writeJSON(w, map[string]any{"RepoDigests": nil})
 		}
 	})
-	c, err := Docker(context.Background(), sock)
+	c, _, err := Docker(context.Background(), sock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestDockerHTTPError(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 		writeJSON(w, map[string]string{"message": "daemon is busy\nmore"})
 	})
-	_, err := Docker(context.Background(), sock)
+	_, _, err := Docker(context.Background(), sock)
 	if err == nil || !strings.Contains(err.Error(), "HTTP 500: daemon is busy") || !strings.Contains(err.Error(), "API 1.57") ||
 		strings.Contains(err.Error(), "more") {
 		t.Errorf("err = %v", err)
@@ -214,7 +214,7 @@ func TestDockerInspectErrorFails(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusInternalServerError)
 	})
-	if _, err := Docker(context.Background(), sock); err == nil || !strings.Contains(err.Error(), "コンテナの詳細") {
+	if _, _, err := Docker(context.Background(), sock); err == nil || !strings.Contains(err.Error(), "コンテナの詳細") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -224,7 +224,7 @@ func TestDockerResponseTooLarge(t *testing.T) {
 	sock := f.serve(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("[" + strings.Repeat(" ", maxDockerResponse) + "]"))
 	})
-	if _, err := Docker(context.Background(), sock); err == nil || !strings.Contains(err.Error(), "バイトを超える") {
+	if _, _, err := Docker(context.Background(), sock); err == nil || !strings.Contains(err.Error(), "バイトを超える") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -242,7 +242,7 @@ func TestDockerDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, err := Docker(ctx, sock)
+	_, _, err := Docker(ctx, sock)
 	if err == nil || !strings.Contains(err.Error(), "締め切り") || time.Since(start) > 5*time.Second {
 		t.Errorf("err = %v (%v)", err, time.Since(start))
 	}
@@ -257,7 +257,7 @@ func TestDockerRefused(t *testing.T) {
 	}
 	l.(*net.UnixListener).SetUnlinkOnClose(false)
 	_ = l.Close()
-	_, err = Docker(context.Background(), sock)
+	_, _, err = Docker(context.Background(), sock)
 	if err == nil || !strings.Contains(err.Error(), "Docker が動いているか") || !strings.Contains(err.Error(), sock) {
 		t.Errorf("err = %v", err)
 	}
@@ -265,7 +265,7 @@ func TestDockerRefused(t *testing.T) {
 
 func TestDockerMissingSocket(t *testing.T) {
 	sock := filepath.Join(shortDir(t), "none.sock")
-	_, err := Docker(context.Background(), sock)
+	_, _, err := Docker(context.Background(), sock)
 	if err == nil || !strings.Contains(err.Error(), "docker_socket") {
 		t.Errorf("err = %v", err)
 	}

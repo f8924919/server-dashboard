@@ -7,6 +7,7 @@ import { ErrorFlag, Meter, RebootFlag, StatusBadge } from "../components";
 import { ContainersSection } from "../containers";
 import { bytes, dateTime, duration, ratio, relativeTime } from "../format";
 import { autoUpdatesText, ClockFact, ClockFlag, InodeFlag } from "../health";
+import { ListenersSection } from "../listeners";
 import { LoginsSection } from "../logins";
 import { NetworkSection } from "../network";
 import { PackagesSection } from "../packages";
@@ -192,6 +193,8 @@ function Detail({ data }: { data: ServerDetailResponse }) {
 					)}
 
 					<NetworkSection network={s.network} errors={s.errors} />
+
+					<ListenersSection listeners={s.listeners} errors={s.errors} />
 
 					<LoginsSection logins={s.logins} errors={s.errors} />
 

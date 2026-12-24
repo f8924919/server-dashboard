@@ -36,6 +36,8 @@ type System struct {
 	ClockMaxError func() (int64, error)
 	// Addrs は、インターフェースの名前ごとの IP アドレスを返す。
 	Addrs func() (map[string][]netip.Prefix, error)
+	// Sockets は、待ち受けている socket を返す。UDP だけが読めなければ、TCP の分と partialError を返す。
+	Sockets func() ([]Socket, error)
 	// Run は、コマンドを C ロケールで実行する。終了コードが 0 でなくても err は nil で、Output に入る。
 	// 実行できなかった(見つからない、締め切りを過ぎた)ときは err を返す。
 	Run func(ctx context.Context, name string, args ...string) (Output, error)
@@ -54,6 +56,7 @@ func Real() System {
 		Statfs:        statfsWithin(statfsTimeout, statfs),
 		ClockMaxError: clockMaxError,
 		Addrs:         interfaceAddrs,
+		Sockets:       listeningSockets,
 		Run:           run,
 		Sleep:         time.Sleep,
 		Arch:          runtime.GOARCH,

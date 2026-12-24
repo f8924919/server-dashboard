@@ -153,13 +153,16 @@ func dnfPackages(ctx context.Context, sys System) (*payload.Packages, error) {
 	return &payload.Packages{Manager: "dnf", CheckedAt: dnfCheckedAt(sys), Upgradable: ups}, nil
 }
 
-// partialError は、一覧は集められたが、一部(security の判定)ができなかったこと。
+// partialError は、一覧は集められたが、一部(security の判定、UDP の待ち受けなど)ができなかったこと。
 type partialError struct{ err error }
 
 func (e *partialError) Error() string { return e.err.Error() }
 func (e *partialError) Unwrap() error { return e.err }
 
-// IsPartial は、Packages が値と一緒に返した誤りが、一部だけの失敗かを返す。
+// Partial は、一部だけの失敗を表す誤りを作る。
+func Partial(err error) error { return &partialError{err} }
+
+// IsPartial は、Packages や Listeners が値と一緒に返した誤りが、一部だけの失敗かを返す。
 func IsPartial(err error) bool {
 	_, ok := err.(*partialError)
 	return ok
