@@ -7,11 +7,11 @@
 # ハッシュをここに固定するので、Release の中身が変わっても、知らずに別のものを試すことはない。
 set -eu
 
-VERSION=0.2.0
-SUMS='763450b89fdbc5a5b3f6310e69466b1cb22ad785a012f88a139e1d561f4e0105  server-agent-0.2.0-1.aarch64.rpm
-a17cbd223881537515c45668c90815e40e048548e705dc367035558fdd83675c  server-agent-0.2.0-1.x86_64.rpm
-aa071a3107622fa01c282350abdb2e275eb78b73b15bf67897a44cba9127f15a  server-agent_0.2.0-1_amd64.deb
-8de0fa7b62830eefdbd0b48c428359e83e30d6edf8c1e47070dfe9dfecf4266e  server-agent_0.2.0-1_arm64.deb'
+VERSION=0.3.0
+SUMS='b40833fb2f92afc7615c4a9545378a624b41730f5565e12ef61989b17d94befb  server-agent-0.3.0-1.aarch64.rpm
+3d10cd4f091545b7d975bea74cf183f9d6777a1fbfb9ddc36e5b1027a90aa771  server-agent-0.3.0-1.x86_64.rpm
+80c583f5b042ad77af20b47d7b43d100d54e90cfa1fd5b4960936133820ac1b5  server-agent_0.3.0-1_amd64.deb
+a4fe8d5731bd21fee96099d2d2e835e7dcb70fb3a2a02bbb9d37d43a9f756813  server-agent_0.3.0-1_arm64.deb'
 BASE=https://github.com/f8924919/server-dashboard/releases/download/agent/v$VERSION
 
 OUT=${1:?出力先を渡す}
