@@ -92,7 +92,8 @@ docs/
 - 置き場所: パッケージが、バイナリを `/usr/bin`、unit を `/usr/lib/systemd/system` に置き、ローカルのシステムユーザー `server-agent`(ホームは `/`、nologin)を作る。設定(送信先と Service Token)は、所有者が `/etc/server-agent/config.json` に置き、権限は 0600 で、専用ユーザーだけが読める。設定はパッケージに含めず、更新や削除で上書きも削除もしない。NFS のホームには置かない。
 - パッケージの情報: エージェントはパッケージのメタデータを更新しない(root が要るため)。OS 側の定期更新(Ubuntu の `apt-daily.timer`、dnf の系統の `dnf-makecache.timer`)が作ったキャッシュを読む。`checked_at` にキャッシュの時刻を入れ、古さを画面で分かるようにする。**(dnf をキャッシュだけで、root なしで読めるかは、AlmaLinux で確かめる)**
 - 直近のログイン: ユーザー名と接続元の IP を D1 に置く。見られるのは Access を通った利用者だけ。送る範囲は、サーバーごとに設定の `logins` で狭められる。最新の 5 件だけを持ち、履歴は持たない。
-- `RestrictAddressFamilies` に `AF_NETLINK` を許す。IP アドレスを読むため。`CapabilityBoundingSet=` が空なので、ネットワークの設定は変えられない。
+- 待ち受けているポート: 攻撃する側にも役立つ情報なので、D1 には最新の分だけを置き、見られるのは Access を通った利用者だけ。権限を広げないため、プロセス名は集めず、socket の cgroup から unit の名前を出す。`/proc/net/tcp` は全接続を読むことになるので使わない。最初の問い合わせで、カーネルが診断用のモジュール(`tcp_diag`、`udp_diag`)を自動で読み込むことがある(`ss` を実行したときと同じ)。
+- `RestrictAddressFamilies` に `AF_NETLINK` を許す。IP アドレスと、待ち受けているポートを読むため。`CapabilityBoundingSet=` が空なので、ネットワークの設定は変えられない。
 - コンテナの収集: Docker Engine API(socket)を一覧と inspect だけに使う。socket の場所は設定で変えられるようにする(将来の Podman の互換 API のため)。
 - 最初の導入先: ホストとパッケージは AlmaLinux、コンテナは VPS(Oracle Linux)で試す。手順を `agent/README.md` にまとめ、Ubuntu にも広げる。
 

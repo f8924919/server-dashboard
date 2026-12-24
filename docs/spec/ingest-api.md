@@ -88,12 +88,18 @@ Content-Type: application/json
         "rx_errors": 0, "tx_errors": 0, "rx_dropped": 33, "tx_dropped": 0
       }
     ]
+  },
+  "listeners": {
+    "items": [
+      { "protocol": "tcp", "port": 22, "addresses": ["0.0.0.0", "::"], "unit": "ssh.service", "container": null },
+      { "protocol": "tcp", "port": 8080, "addresses": ["0.0.0.0", "::"], "unit": "docker.service", "container": "app-web-1" }
+    ]
   }
 }
 ```
 
 - `host` と `resources` は必須。エージェントは、これらを集められなければ送らずに失敗で終わる(サーバーは Stale に見える)。
-- `packages`、`containers`、`systemd`、`logins`、`network` は、**省略**と **`null`** を区別する。
+- `packages`、`containers`、`systemd`、`logins`、`network`、`listeners` は、**省略**と **`null`** を区別する。
   - 省略: そのエージェントが集めない(古い版など)。Worker は、その回の受信を「未収集」として記録する。以前の受信で値があっても、それを最新として扱わない(古い値が今の状態に見えないように)。
   - `null`: 集めようとして失敗した。`errors` に理由を入れる(例: `[{"source": "docker", "message": "permission denied"}]`)。Worker は前回の値を消さず、「取得失敗」として扱う。
 - `errors` は省略できる。`{ "source", "message" }` の配列。エージェントが値を上限に収めるために切り詰めたときも、ここに書く。
@@ -135,6 +141,12 @@ Content-Type: application/json
   - `network`: ネットワークのインターフェース。`/sys/class/net/<名前>/device` があるもの(物理か、VM に割り当てられたもの)と、既定の経路に使われているものだけ。既定の経路は、`/proc/net/route` の宛先とマスクがどちらも 0 の行と、`/proc/net/ipv6_route` の `::/0` の行。どちらも拒否の経路(フラグ `0x0200`)は除く(IPv6 では、カーネルが `lo` に拒否の `::/0` を持つ)。`ipv6_route` が無ければ(IPv6 を切ったサーバー)、IPv6 の既定の経路は無いものとする。16 を超えるなら、既定の経路のものを先に残す。Docker の bridge や veth は含めない。`state` は `operstate`。`addresses` は CIDR の形で、リンクローカルを除く。`rx_*`、`tx_*` は起動からの累計(`statistics/`)で、`uptime_sec` を読んだ直後に読む(後の収集に掛かる時間で、平均がずれないように)。読めなければ `null` と `errors`(`source` は `network`)。
     - IP アドレスを読むには、カーネルに netlink で問い合わせる。そのため unit の `RestrictAddressFamilies` に `AF_NETLINK` を足す。
 - 通信量の平均は Worker が計算する。前回集められた `network` と今回の、累計の差を `uptime_sec` の差で割り、保存する値に添える(`rx_bytes_per_sec`、`tx_bytes_per_sec`)。エラーの増えた数(`errors_delta`。受信と送信の合計)も、同じ 2 回の差。`network` の取得に失敗した回を挟んでも食い違わないように、集めたときの `uptime_sec` を `network` と一緒に保存し、受信時刻は `network` を集めた受信のものを使う。次のどれかなら `null`: 前回の値(同じ名前のインターフェース)が無い、`uptime_sec` が増えていない、`uptime_sec` の差と Worker の受信時刻の差が 60 秒を超えて違う(間に再起動か、VM の巻き戻しがあった)、累計のどれかが減った。payload にこれらの項目があっても使わない。
+- `listeners`(0.3.0 で足した項目): 待ち受けているポート。TCP の LISTEN と、UDP の相手の決まっていない socket。ホストのネットワークの名前空間だけを見る。
+  - カーネルに netlink(sock_diag)で問い合わせる。権限は要らない。UDP だけが読めなければ、TCP だけを送り、`errors`(`source` は `listeners`)に理由を書く。TCP が読めなければ `null` と `errors`。全体の締め切りは 5 秒。
+  - `addresses` は待ち受けているアドレス。IPv4 射影アドレス(`::ffff:127.0.0.1`)は IPv4 に直す。インターフェースを限った待ち受け(`SO_BINDTODEVICE`)も、アドレスだけを送る。`protocol`、`port`、`unit`、`container` が同じものは 1 件にまとめる(`0.0.0.0` と `::` など)。
+  - `unit`: socket を作った cgroup の番号を、`/sys/fs/cgroup`(cgroup v2)のディレクトリの inode 番号と突き合わせ、パスの最も深い `.service`、`.socket`、`.scope` の名前を採る。コンテナの cgroup(`docker-<id>.scope` か `<id>`)の中なら、その名前を採る。cgroup が既に消えている、カーネル自身の待ち受け(NFS など)、cgroup v1 では `null`(不明)。`unit` は socket を作ったものなので、socket の受け渡しがあると、使っているサービスと違うことがある(`ssh.socket` など)。
+  - `container`: Docker のコンテナの名前。コンテナの cgroup の番号(ホストのネットワークを使うもの)か、公開しているポート(inspect の `NetworkSettings.Ports`。プロトコル、ポート、アドレスが一致するもの)から決める。`docker-proxy` を使わない設定では、公開しているポートが待ち受けに現れないので、`unit` を `null` にして足す。コンテナを集めていないか、失敗したら `null`。
+  - プロセスの名前と PID は送らない(ほかのユーザーのプロセスの分は、権限を広げないと読めない)。ファイアウォールの設定も見ない。
 - `disks` は、ローカルのブロックデバイスのファイルシステムだけ。NFS などのネットワークのファイルシステムは含めない(相手が止まったときに固まらないため)。
 
 ## 検証(Worker)
@@ -151,17 +163,18 @@ Content-Type: application/json
 
 | 項目 | 制限 |
 |---|---|
-| 文字列 | `agent_version` 64、`hostname` 253、`os`・`kernel` 256、`arch` 32、`mount` 1024、`errors[].source` 32、`errors[].message` 512、`systemd.failed[].unit`・`description` 256、`load` 32、`logins.items[].user`・`tty` 64、`from` 256、`network.interfaces[].name` 32、`state` 32、`addresses[]` 64、そのほか 512 文字まで |
+| 文字列 | `agent_version` 64、`hostname` 253、`os`・`kernel` 256、`arch` 32、`mount` 1024、`errors[].source` 32、`errors[].message` 512、`systemd.failed[].unit`・`description` 256、`load` 32、`logins.items[].user`・`tty` 64、`from` 256、`network.interfaces[].name` 32、`state` 32、`addresses[]` 64、`listeners.items[].unit` 256、`addresses[]` 64、そのほか 512 文字まで |
 | 時刻 | RFC 3339 |
 | `cpu_percent` | 0〜100 の有限の数 |
 | `load` | 0 以上の有限の数を 3 つ |
 | バイト、`uptime_sec` | 0 以上の安全な整数(2^53 − 1 まで) |
-| 件数 | `disks` 64、`errors` 20、`upgradable` 2000、`containers.items` 500、`repo_digests` 16、`systemd.failed` 100、`logins.items` 5、`network.interfaces` 16、`addresses` 16 |
+| 件数 | `disks` 64、`errors` 20、`upgradable` 2000、`containers.items` 500、`repo_digests` 16、`systemd.failed` 100、`logins.items` 5、`network.interfaces` 16、`addresses` 16、`listeners.items` 200、その `addresses` 1〜16 |
+| `listeners.items[].protocol`、`port` | `tcp`・`udp`、1〜65535 の整数 |
 | `health` | `starting`、`healthy`、`unhealthy`、`null` |
 | `restart_count` | 0 以上の安全な整数 |
 | `auto_updates.mode`、`scope` | `apply`・`download`・`off`、`security`・`all`・`null` |
 
-エージェントは、送る前に同じ制限に収める(件数は切り詰め、文字列は切り、`errors` に書く)。本文全体の 256 KiB にも収める。超えるときは、一覧の後ろを次の順に減らす(`packages` と `containers` の有無と無関係に)。`upgradable` のセキュリティでないもの、停止中のコンテナ、`upgradable` のセキュリティが不明のもの、稼働中のコンテナ、`upgradable` のセキュリティのもの、`systemd.failed`。`systemd.failed` は普通は数 KB だが、最悪(100 件、各 256 文字の名前と説明がすべて 6 バイトのエスケープ)では約 300 KB になり、それだけで上限を超えうるので、最後の段で減らす。`containers.items` の件数を 500 に切り詰めるときも、稼働中を先に残す。1 つの項目のために本文全体が拒否され、サーバーが Stale に見え続けることを避けるため。
+エージェントは、送る前に同じ制限に収める(件数は切り詰め、文字列は切り、`errors` に書く)。本文全体の 256 KiB にも収める。超えるときは、一覧の後ろを次の順に減らす(`packages` と `containers` の有無と無関係に)。`upgradable` のセキュリティでないもの、停止中のコンテナ、`upgradable` のセキュリティが不明のもの、稼働中のコンテナ、`upgradable` のセキュリティのもの、`listeners.items`、`systemd.failed`。`listeners.items` は、件数を 200 に切り詰めるときも、ほかの機器から届きうるもの(ループバック以外のアドレスを持つもの)を先に、その中では TCP を先に残す。`systemd.failed` は普通は数 KB だが、最悪(100 件、各 256 文字の名前と説明がすべて 6 バイトのエスケープ)では約 300 KB になり、それだけで上限を超えうるので、最後の段で減らす。`containers.items` の件数を 500 に切り詰めるときも、稼働中を先に残す。1 つの項目のために本文全体が拒否され、サーバーが Stale に見え続けることを避けるため。
 
 ## 応答
 
