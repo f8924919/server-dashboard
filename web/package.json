@@ -16,9 +16,9 @@
 		"check:no-dev-entry": "node scripts/assert-no-dev-entry.mjs dist"
 	},
 	"dependencies": {
-		"@tanstack/react-query": "^5.108.7",
+		"@tanstack/react-query": "^5.108.9",
 		"drizzle-orm": "^0.45.4",
-		"hono": "^5.0.3",
+		"hono": "^5.0.4",
 		"jose": "^6.3.1",
 		"react": "^19.3.1",
 		"react-dom": "^19.3.1",
@@ -27,17 +27,17 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.6.11",
-		"@cloudflare/vite-plugin": "^1.72.2",
-		"@cloudflare/vitest-plugin": "^1.12.1",
+		"@cloudflare/vite-plugin": "^1.72.3",
+		"@cloudflare/vitest-plugin": "^1.13.0",
 		"@types/node": "^26.6.12",
 		"@types/react": "^19.3.4",
 		"@types/react-dom": "^19.3.0",
 		"@vitejs/plugin-react": "^6.3.1",
 		"drizzle-kit": "^0.31.11",
-		"typescript": "^7.0.2",
-		"vite": "^8.4.4",
+		"typescript": "^7.1.2",
+		"vite": "^8.4.5",
 		"vitest": "^5.1.2",
-		"wrangler": "^4.175.0"
+		"wrangler": "^4.176.0"
 	},
 	"packageManager": "pnpm@10.28.0",
 	"engines": {
