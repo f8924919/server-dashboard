@@ -53,22 +53,24 @@ func collectPackages(ctx context.Context, sys collect.System, manager string) (p
 	return payload.PackagesField{Present: true, Value: pk}, nil
 }
 
+type dockerFunc = func(context.Context, string) (*payload.Containers, *collect.ContainerNames, error)
+
 // collectContainers は、設定に従ってコンテナを集める。podman と none は一覧を集めず、そのことだけを送る。
 // docker で失敗したら、containers を null にして errors に理由を書く。
-func collectContainers(ctx context.Context, cfg config.Config, docker func(context.Context, string) (*payload.Containers, error)) (payload.ContainersField, []payload.CollectError) {
+func collectContainers(ctx context.Context, cfg config.Config, docker dockerFunc) (payload.ContainersField, *collect.ContainerNames, []payload.CollectError) {
 	switch cfg.ContainerRuntime {
 	case "podman", "none":
-		return payload.ContainersField{Present: true, Value: &payload.Containers{Runtime: cfg.ContainerRuntime, Supported: false, Items: []payload.Container{}}}, nil
+		return payload.ContainersField{Present: true, Value: &payload.Containers{Runtime: cfg.ContainerRuntime, Supported: false, Items: []payload.Container{}}}, nil, nil
 	}
 	socket := cfg.DockerSocket
 	if socket == "" {
 		socket = collect.DefaultDockerSocket
 	}
-	c, err := docker(ctx, socket)
+	c, names, err := docker(ctx, socket)
 	if err != nil {
-		return payload.ContainersField{Present: true}, []payload.CollectError{{Source: "docker", Message: err.Error()}}
+		return payload.ContainersField{Present: true}, nil, []payload.CollectError{{Source: "docker", Message: err.Error()}}
 	}
-	return payload.ContainersField{Present: true, Value: c}, nil
+	return payload.ContainersField{Present: true, Value: c}, names, nil
 }
 
 // collectSystemd は、失敗した systemd の unit を集める。systemd で動いていなければ省略する。
@@ -111,6 +113,19 @@ func collectLogins(sys collect.System, setting string) (payload.LoginsField, []p
 	return payload.LoginsField{Present: true, Value: lg}, nil
 }
 
+// collectListeners は、待ち受けているポートを集める。UDP だけが読めなければ、TCP の分を送り、errors に理由を書く。
+func collectListeners(sys collect.System, names *collect.ContainerNames) (payload.ListenersField, []payload.CollectError) {
+	ls, err := collect.Listeners(sys, names)
+	f := payload.ListenersField{Present: true, Value: ls}
+	if err != nil {
+		if !collect.IsPartial(err) {
+			f.Value = nil
+		}
+		return f, []payload.CollectError{{Source: "listeners", Message: err.Error()}}
+	}
+	return f, nil
+}
+
 // sections は、host と resources と network のほかに集める項目。どれも省略と取得失敗があり得る。
 type sections struct {
 	autoUpdates payload.AutoUpdatesField
@@ -118,6 +133,7 @@ type sections struct {
 	containers  payload.ContainersField
 	systemd     payload.SystemdField
 	logins      payload.LoginsField
+	listeners   payload.ListenersField
 }
 
 // build は、集めた値から payload を作る。
@@ -134,6 +150,7 @@ func build(r collect.Result, s sections, now time.Time) payload.Payload {
 		Systemd:       s.systemd,
 		Logins:        s.logins,
 		Network:       r.Network,
+		Listeners:     s.listeners,
 		Errors:        r.Errors,
 	}
 	payload.Sanitize(&p)
@@ -156,7 +173,10 @@ func run(ctx context.Context, configPath string, dryRun bool) error {
 	r.Errors = append(r.Errors, errs...)
 	s.packages, errs = collectPackages(ctx, sys, cfg.PackageManager)
 	r.Errors = append(r.Errors, errs...)
-	s.containers, errs = collectContainers(ctx, cfg, collect.Docker)
+	var names *collect.ContainerNames
+	s.containers, names, errs = collectContainers(ctx, cfg, collect.Docker)
+	r.Errors = append(r.Errors, errs...)
+	s.listeners, errs = collectListeners(sys, names)
 	r.Errors = append(r.Errors, errs...)
 	s.systemd, errs = collectSystemd(ctx, sys)
 	r.Errors = append(r.Errors, errs...)

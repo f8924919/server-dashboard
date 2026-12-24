@@ -35,6 +35,8 @@ const (
 	MaxInterfaceName  = 32
 	MaxInterfaceState = 32
 	MaxAddress        = 64
+	// 待ち受けているポート(listeners)の上限。アドレスの数と長さは、network と同じ MaxAddresses と MaxAddress。
+	MaxListeners = 200
 	// MaxTimestamp は、時刻の文字列の上限。
 	MaxTimestamp = 64
 
@@ -289,10 +291,36 @@ func Sanitize(p *Payload) {
 		}
 	}
 
+	ls := p.Listeners.Value
+	if !p.Listeners.Present {
+		ls = nil
+	}
+	if ls != nil {
+		// 並びとアドレスの順は、集める側が決めている(外から届きうるものが先)。
+		ls.Items = validListeners(ls.Items, note)
+		if n := len(ls.Items); n > MaxListeners {
+			ls.Items = ls.Items[:MaxListeners]
+			note("listeners", "待ち受けているポートが %d 件あったので、ほかの機器から届きうるものを先に %d 件だけを送る", n, MaxListeners)
+		}
+		for i := range ls.Items {
+			l := &ls.Items[i]
+			if n := len(l.Addresses); n > MaxAddresses {
+				l.Addresses = l.Addresses[:MaxAddresses]
+				note("listeners", "%d/%s のアドレスが %d 個あったので、先頭の %d 個だけを送る", l.Port, l.Protocol, n, MaxAddresses)
+			}
+			if l.Unit != nil {
+				str(fmt.Sprintf("listeners[%d].unit", i), l.Unit, MaxUnit)
+			}
+			if l.Container != nil {
+				str(fmt.Sprintf("listeners[%d].container", i), l.Container, MaxString)
+			}
+		}
+	}
+
 	// 本文全体が上限を超えるなら、一覧を減らす。packages と containers の有無とは無関係に、
 	// セキュリティの更新と稼働中のコンテナを最後まで残す順で減らす(docs/spec/ingest-api.md)。
 	if size := bodySize(p); size > targetBodyBytes {
-		fitBody(p, pk, ct, sd, size, note)
+		fitBody(p, pk, ct, ls, sd, size, note)
 	}
 
 	all := append(p.Errors, notes...)
@@ -304,6 +332,38 @@ func Sanitize(p *Payload) {
 		all[i].Message, _ = truncate(all[i].Message, MaxErrorMessage)
 	}
 	p.Errors = all
+}
+
+// validListeners は、Worker が受け付けない項目を捨てる。1 件のために本文全体が拒否されないようにするため。
+func validListeners(items []Listener, note func(source, format string, args ...any)) []Listener {
+	out := make([]Listener, 0, len(items))
+	for _, l := range items {
+		if listenerError(l) == nil {
+			out = append(out, l)
+		}
+	}
+	if n := len(items) - len(out); n > 0 {
+		note("listeners", "形の違う項目を %d 件捨てた", n)
+	}
+	return out
+}
+
+func listenerError(l Listener) error {
+	if l.Protocol != "tcp" && l.Protocol != "udp" {
+		return fmt.Errorf("protocol が未知: %q", l.Protocol)
+	}
+	if l.Port == 0 {
+		return errors.New("port が 0")
+	}
+	if len(l.Addresses) == 0 {
+		return errors.New("addresses が空")
+	}
+	for _, a := range l.Addresses {
+		if len(a) > MaxAddress {
+			return fmt.Errorf("アドレスが %d バイトを超える", MaxAddress)
+		}
+	}
+	return nil
 }
 
 func securityRank(s *bool) int {
@@ -354,10 +414,11 @@ func sortRunningFirst(cs []Container) {
 //  3. upgradable のセキュリティが不明のもの
 //  4. 稼働中のコンテナ
 //  5. upgradable のセキュリティのもの
-//  6. systemd の失敗した unit
+//  6. 待ち受けているポート
+//  7. systemd の失敗した unit
 //
 // 各段では、収まる最大の件数を二分探索で探す。収まらなければその区分を空にして次の段へ進む。
-func fitBody(p *Payload, pk *Packages, ct *Containers, sd *Systemd, size int, note func(source, format string, args ...any)) {
+func fitBody(p *Payload, pk *Packages, ct *Containers, ls *Listeners, sd *Systemd, size int, note func(source, format string, args ...any)) {
 	var ups []PackageUpdate
 	var secN, unkN int
 	if pk != nil {
@@ -404,6 +465,11 @@ func fitBody(p *Payload, pk *Packages, ct *Containers, sd *Systemd, size int, no
 	if pk != nil {
 		stages = append(stages, stage{setUps, 0, secN})
 	}
+	var lis []Listener
+	if ls != nil {
+		lis = ls.Items
+		stages = append(stages, stage{func(n int) { ls.Items = lis[:n] }, 0, len(lis)})
+	}
 	var units []FailedUnit
 	if sd != nil {
 		units = sd.Failed
@@ -430,6 +496,9 @@ func fitBody(p *Payload, pk *Packages, ct *Containers, sd *Systemd, size int, no
 	}
 	if ct != nil && len(ct.Items) < len(cs) {
 		note("containers", "本文が %d バイトになるので、コンテナ %d 個のうち、稼働中を先に %d 個だけを送る", size, len(cs), len(ct.Items))
+	}
+	if ls != nil && len(ls.Items) < len(lis) {
+		note("listeners", "本文が %d バイトになるので、待ち受けているポート %d 件のうち、先頭の %d 件だけを送る", size, len(lis), len(ls.Items))
 	}
 	if sd != nil && len(sd.Failed) < len(units) {
 		note("systemd", "本文が %d バイトになるので、失敗した unit %d 個のうち、先頭の %d 個だけを送る", size, len(units), len(sd.Failed))
@@ -550,6 +619,28 @@ func Validate(p *Payload) error {
 				if *c > MaxSafeInteger {
 					bad("interfaces[%d] の累計が大きすぎる", i)
 				}
+			}
+		}
+	}
+	if ls := p.Listeners.Value; p.Listeners.Present && ls != nil {
+		if ls.Items == nil {
+			bad("listeners.items が null")
+		}
+		if len(ls.Items) > MaxListeners {
+			bad("listeners.items が %d 件を超える", MaxListeners)
+		}
+		for i, l := range ls.Items {
+			if err := listenerError(l); err != nil {
+				bad("listeners[%d]: %v", i, err)
+			}
+			if len(l.Addresses) > MaxAddresses {
+				bad("listeners[%d].addresses が %d 個を超える", i, MaxAddresses)
+			}
+			if l.Unit != nil {
+				strMax(fmt.Sprintf("listeners[%d].unit", i), *l.Unit, MaxUnit)
+			}
+			if l.Container != nil {
+				strMax(fmt.Sprintf("listeners[%d].container", i), *l.Container, MaxString)
 			}
 		}
 	}

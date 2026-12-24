@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sort"
@@ -75,8 +76,10 @@ func decode(t *testing.T, b []byte) any {
 var testNow = time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC)
 
 // fakeDocker は、Docker Engine API の代わりに決まった一覧を返す。
-func fakeDocker(c *payload.Containers, err error) func(context.Context, string) (*payload.Containers, error) {
-	return func(context.Context, string) (*payload.Containers, error) { return c, err }
+func fakeDocker(c *payload.Containers, err error) dockerFunc {
+	return func(context.Context, string) (*payload.Containers, *collect.ContainerNames, error) {
+		return c, nil, err
+	}
 }
 
 func sampleContainers() *payload.Containers {
@@ -118,7 +121,7 @@ func TestPayloadMatchesFixtures(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.runtime, func(t *testing.T) {
-			ct, errs := collectContainers(context.Background(), config.Config{ContainerRuntime: c.runtime}, fakeDocker(nil, errors.New("呼ばれない")))
+			ct, _, errs := collectContainers(context.Background(), config.Config{ContainerRuntime: c.runtime}, fakeDocker(nil, errors.New("呼ばれない")))
 			if errs != nil {
 				t.Fatal(errs)
 			}
@@ -140,7 +143,7 @@ func TestPayloadMatchesFixtures(t *testing.T) {
 func TestContainersMatchFixtures(t *testing.T) {
 	cases := []struct {
 		name    string
-		docker  func(context.Context, string) (*payload.Containers, error)
+		docker  dockerFunc
 		fixture string
 	}{
 		{"一覧", fakeDocker(sampleContainers(), nil), "full.json"},
@@ -148,7 +151,7 @@ func TestContainersMatchFixtures(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			ct, errs := collectContainers(context.Background(), config.Config{ContainerRuntime: "docker"}, c.docker)
+			ct, _, errs := collectContainers(context.Background(), config.Config{ContainerRuntime: "docker"}, c.docker)
 			r := sampleResult()
 			r.Errors = errs
 			g := marshalValid(t, build(r, sections{containers: ct}, testNow))
@@ -164,20 +167,20 @@ func TestContainersMatchFixtures(t *testing.T) {
 
 func TestCollectContainersSocket(t *testing.T) {
 	var got string
-	rec := func(_ context.Context, socket string) (*payload.Containers, error) {
+	rec := func(_ context.Context, socket string) (*payload.Containers, *collect.ContainerNames, error) {
 		got = socket
-		return sampleContainers(), nil
+		return sampleContainers(), nil, nil
 	}
-	if _, _ = collectContainers(context.Background(), config.Config{ContainerRuntime: "docker"}, rec); got != collect.DefaultDockerSocket {
+	if _, _, _ = collectContainers(context.Background(), config.Config{ContainerRuntime: "docker"}, rec); got != collect.DefaultDockerSocket {
 		t.Errorf("既定の socket = %q", got)
 	}
-	if _, _ = collectContainers(context.Background(), config.Config{ContainerRuntime: "docker", DockerSocket: "/run/x.sock"}, rec); got != "/run/x.sock" {
+	if _, _, _ = collectContainers(context.Background(), config.Config{ContainerRuntime: "docker", DockerSocket: "/run/x.sock"}, rec); got != "/run/x.sock" {
 		t.Errorf("設定の socket = %q", got)
 	}
 }
 
 func TestCollectContainersFailureSendsNullWithReason(t *testing.T) {
-	f, errs := collectContainers(context.Background(), config.Config{ContainerRuntime: "docker"}, fakeDocker(nil, errors.New("dial unix: permission denied")))
+	f, _, errs := collectContainers(context.Background(), config.Config{ContainerRuntime: "docker"}, fakeDocker(nil, errors.New("dial unix: permission denied")))
 	if !f.Present || f.Value != nil {
 		t.Errorf("取得失敗なら null: %+v", f)
 	}
@@ -445,5 +448,41 @@ func TestCollectAutoUpdates(t *testing.T) {
 	f, errs := collectAutoUpdates(context.Background(), sys, "apt")
 	if !f.Present || f.Value != nil || len(errs) != 1 || errs[0].Source != "auto_updates" {
 		t.Errorf("取得失敗なら null と errors: %+v %+v", f, errs)
+	}
+}
+
+// listeners の値と取得失敗が、fixture と同じ形で出ること。省略は、古いエージェントだけ。
+func TestListenersMatchFixtures(t *testing.T) {
+	sys := collect.System{Root: t.TempDir()}
+	socket := collect.Socket{Proto: "tcp", Addr: netip.MustParseAddr("0.0.0.0"), Port: 22}
+	shapeOf := func(m map[string]any) string {
+		v, ok := m["listeners"]
+		return fmt.Sprintf("%v %s", ok, shape(v))
+	}
+	run := func(ss []collect.Socket, err error) (payload.Payload, []payload.CollectError) {
+		sys.Sockets = func() ([]collect.Socket, error) { return ss, err }
+		f, errs := collectListeners(sys, nil)
+		r := sampleResult()
+		r.Errors = errs
+		return build(r, sections{listeners: f}, testNow), errs
+	}
+
+	p, errs := run([]collect.Socket{socket}, nil)
+	if errs != nil {
+		t.Fatal(errs)
+	}
+	// fixture の先頭は unit と container があるので、そろえて比べる。
+	unit, container := "a.service", "b"
+	p.Listeners.Value.Items[0].Unit, p.Listeners.Value.Items[0].Container = &unit, &container
+	if g, w := shapeOf(marshalValid(t, p)), shapeOf(readFixture(t, "full.json")); g != w {
+		t.Errorf("形が違う\n got: %s\nwant: %s", g, w)
+	}
+
+	p, errs = run(nil, errors.New("tcp を読めない"))
+	if g, w := shapeOf(marshalValid(t, p)), shapeOf(readFixture(t, "failures.json")); g != w {
+		t.Errorf("取得失敗の形が違う\n got: %s\nwant: %s", g, w)
+	}
+	if len(errs) != 1 || errs[0].Source != "listeners" || !strings.Contains(errs[0].Message, "tcp を読めない") {
+		t.Errorf("errors = %+v", errs)
 	}
 }

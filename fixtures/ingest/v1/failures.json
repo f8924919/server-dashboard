@@ -30,6 +30,7 @@
   "systemd": null,
   "logins": null,
   "network": null,
+  "listeners": null,
   "errors": [
     {
       "source": "dnf",
@@ -54,6 +55,10 @@
     {
       "source": "network",
       "message": "IP アドレスを読めない: address family not supported by protocol"
+    },
+    {
+      "source": "listeners",
+      "message": "tcp の待ち受けを読めない: address family not supported by protocol"
     }
   ]
 }

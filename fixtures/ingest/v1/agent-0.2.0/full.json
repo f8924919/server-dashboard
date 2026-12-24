@@ -1,0 +1,166 @@
+{
+  "schema_version": 1,
+  "agent_version": "0.1.0",
+  "collected_at": "2026-12-17T03:00:00Z",
+  "host": {
+    "hostname": "example-docker",
+    "os": "Oracle Linux Server 9.5",
+    "kernel": "5.15.0-302.167.6.el9uek.x86_64",
+    "arch": "amd64",
+    "uptime_sec": 259200,
+    "reboot_required": true,
+    "clock_synced": true,
+    "auto_updates": {
+      "mode": "apply",
+      "scope": "security"
+    }
+  },
+  "resources": {
+    "cpu_percent": 7.5,
+    "load": [
+      0.12,
+      0.2,
+      0.18
+    ],
+    "mem_total_bytes": 16777216000,
+    "mem_used_bytes": 4294967296,
+    "swap_total_bytes": 4294963200,
+    "swap_used_bytes": 1060864,
+    "disks": [
+      {
+        "mount": "/",
+        "total_bytes": 53687091200,
+        "used_bytes": 10737418240,
+        "inodes_total": 16384000,
+        "inodes_used": 547323
+      },
+      {
+        "mount": "/boot",
+        "total_bytes": 1063256064,
+        "used_bytes": 314572800,
+        "inodes_total": 16384000,
+        "inodes_used": 547323
+      },
+      {
+        "mount": "/boot/efi",
+        "total_bytes": 627875840,
+        "used_bytes": 8015872,
+        "inodes_total": null,
+        "inodes_used": null
+      }
+    ]
+  },
+  "packages": {
+    "manager": "dnf",
+    "checked_at": "2026-12-17T02:00:00Z",
+    "upgradable": [
+      {
+        "name": "openssl",
+        "current": "1:3.2.2-6.el9_5",
+        "candidate": "1:3.2.2-6.el9_5.1",
+        "security": true
+      },
+      {
+        "name": "vim-minimal",
+        "current": "2:8.2.2637-21.el9",
+        "candidate": "2:8.2.2637-21.el9_5",
+        "security": null
+      }
+    ]
+  },
+  "containers": {
+    "runtime": "docker",
+    "supported": true,
+    "items": [
+      {
+        "name": "app-web-1",
+        "compose_project": "app",
+        "compose_service": "web",
+        "image": "ghcr.io/example/app:1.4",
+        "image_id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "repo_digests": [
+          "ghcr.io/example/app@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ],
+        "state": "running",
+        "started_at": "2026-11-15T10:00:00Z",
+        "health": "unhealthy",
+        "restart_count": 3
+      },
+      {
+        "name": "standalone",
+        "compose_project": null,
+        "compose_service": null,
+        "image": "busybox:latest",
+        "image_id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "repo_digests": [],
+        "state": "exited",
+        "started_at": "2026-11-01T00:00:00Z",
+        "health": null,
+        "restart_count": 0
+      }
+    ]
+  },
+  "unknown_future_field": {
+    "ignored": true
+  },
+  "systemd": {
+    "failed": [
+      {
+        "unit": "backup.service",
+        "load": "loaded",
+        "description": "Nightly backup"
+      },
+      {
+        "unit": "old-job.service",
+        "load": "not-found",
+        "description": "old-job.service"
+      }
+    ]
+  },
+  "logins": {
+    "from_included": true,
+    "items": [
+      {
+        "user": "alice",
+        "at": "2026-12-17T01:23:45Z",
+        "tty": "pts/0",
+        "from": "192.0.2.10"
+      },
+      {
+        "user": "bob",
+        "at": "2026-12-16T22:00:00Z",
+        "tty": "tty1",
+        "from": null
+      }
+    ]
+  },
+  "network": {
+    "interfaces": [
+      {
+        "name": "eth0",
+        "state": "up",
+        "addresses": [
+          "192.0.2.1/24",
+          "2001:db8::1/64"
+        ],
+        "rx_bytes": 123456789,
+        "tx_bytes": 98765432,
+        "rx_errors": 0,
+        "tx_errors": 0,
+        "rx_dropped": 33,
+        "tx_dropped": 0
+      },
+      {
+        "name": "wlan0",
+        "state": "down",
+        "addresses": [],
+        "rx_bytes": 0,
+        "tx_bytes": 0,
+        "rx_errors": 0,
+        "tx_errors": 0,
+        "rx_dropped": 0,
+        "tx_dropped": 0
+      }
+    ]
+  }
+}

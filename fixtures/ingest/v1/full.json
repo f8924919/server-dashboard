@@ -162,5 +162,48 @@
         "tx_dropped": 0
       }
     ]
+  },
+  "listeners": {
+    "items": [
+      {
+        "protocol": "tcp",
+        "port": 8080,
+        "addresses": [
+          "0.0.0.0",
+          "::"
+        ],
+        "unit": "docker.service",
+        "container": "app-web-1"
+      },
+      {
+        "protocol": "udp",
+        "port": 41641,
+        "addresses": [
+          "0.0.0.0"
+        ],
+        "unit": null,
+        "container": null
+      },
+      {
+        "protocol": "tcp",
+        "port": 22,
+        "addresses": [
+          "0.0.0.0",
+          "::"
+        ],
+        "unit": "ssh.service",
+        "container": null
+      },
+      {
+        "protocol": "tcp",
+        "port": 5432,
+        "addresses": [
+          "127.0.0.1",
+          "::1"
+        ],
+        "unit": "postgresql.service",
+        "container": null
+      }
+    ]
   }
 }
