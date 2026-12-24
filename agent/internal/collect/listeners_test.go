@@ -71,6 +71,7 @@ func TestListenersUnitAndContainer(t *testing.T) {
 	root, ino := cgroupTree(t,
 		"system.slice/ssh.service", "system.slice/ssh.socket", "system.slice/docker.service", "init.scope",
 		"system.slice/docker-"+idA+".scope/system.slice/nginx.service", "docker/"+idB,
+		"machine.slice/libpod-"+idA+".scope/container/system.slice/nginx.service",
 		"user.slice/user-1000.slice/user@1000.service/app.slice/dev.service",
 		"user.slice/user-1000.slice/session-5.scope")
 	names := &ContainerNames{
@@ -87,6 +88,7 @@ func TestListenersUnitAndContainer(t *testing.T) {
 		sock("tcp", "0.0.0.0", 7, ino("")), // 根
 		sock("tcp", "0.0.0.0", 8, 1<<62),   // 消えた cgroup
 		sock("tcp", "0.0.0.0", 9, 0),       // 番号が無い
+		sock("tcp", "0.0.0.0", 10, ino("machine.slice/libpod-"+idA+".scope/container/system.slice/nginx.service")),
 		sock("tcp", "0.0.0.0", 8080, ino("system.slice/docker.service")),
 		sock("tcp", "192.0.2.1", 8080, ino("system.slice/docker.service")), // アドレスが違えば別のもの
 		sock("tcp", "0.0.0.0", 9090, ino("system.slice/docker.service")),   // プロトコルが違えば別のもの
@@ -101,6 +103,7 @@ func TestListenersUnitAndContainer(t *testing.T) {
 		`["tcp",7,"0.0.0.0",null,null]`,
 		`["tcp",8,"0.0.0.0",null,null]`,
 		`["tcp",9,"0.0.0.0",null,null]`,
+		`["tcp",10,"0.0.0.0","libpod-`+idA+`.scope",null]`,
 		`["tcp",8080,"192.0.2.1","docker.service",null]`,
 		`["tcp",8080,"0.0.0.0","docker.service","web"]`,
 		`["tcp",9090,"0.0.0.0","docker.service",null]`,
@@ -144,6 +147,28 @@ func TestListenersErrors(t *testing.T) {
 	sys.Sockets = func() ([]Socket, error) { return one, boom }
 	if ls, err := Listeners(sys, nil); ls != nil || !errors.Is(err, boom) || IsPartial(err) {
 		t.Errorf("失敗なら値を返さない: %+v %v", ls, err)
+	}
+}
+
+// UDP だけが読めなければ TCP の分と理由を返し、TCP が読めなければ失敗にすること。
+func TestBothProtos(t *testing.T) {
+	boom := errors.New("boom")
+	query := func(fail string) func(string, uint8, uint8) ([]Socket, error) {
+		return func(name string, _, _ uint8) ([]Socket, error) {
+			if name == fail {
+				return nil, boom
+			}
+			return []Socket{sock(name, "0.0.0.0", 1, 0)}, nil
+		}
+	}
+	if ss, err := bothProtos(query("")); err != nil || len(ss) != 2 {
+		t.Errorf("両方: %v %v", ss, err)
+	}
+	if ss, err := bothProtos(query("udp")); !IsPartial(err) || !errors.Is(err, boom) || len(ss) != 1 || ss[0].Proto != "tcp" {
+		t.Errorf("UDP の失敗: %v %v", ss, err)
+	}
+	if ss, err := bothProtos(query("tcp")); IsPartial(err) || !errors.Is(err, boom) || ss != nil {
+		t.Errorf("TCP の失敗: %v %v", ss, err)
 	}
 }
 

@@ -478,6 +478,11 @@ func TestListenersMatchFixtures(t *testing.T) {
 		t.Errorf("形が違う\n got: %s\nwant: %s", g, w)
 	}
 
+	p, errs = run([]collect.Socket{socket}, collect.Partial(errors.New("udp を読めない")))
+	if l := p.Listeners.Value; l == nil || len(l.Items) != 1 || len(errs) != 1 || errs[0].Source != "listeners" {
+		t.Errorf("一部の失敗なら、値と理由を送る: %+v %+v", l, errs)
+	}
+
 	p, errs = run(nil, errors.New("tcp を読めない"))
 	if g, w := shapeOf(marshalValid(t, p)), shapeOf(readFixture(t, "failures.json")); g != w {
 		t.Errorf("取得失敗の形が違う\n got: %s\nwant: %s", g, w)

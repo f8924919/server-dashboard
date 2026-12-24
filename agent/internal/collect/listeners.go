@@ -46,13 +46,19 @@ const (
 // TCP が読めなければ失敗。UDP だけが読めなければ、TCP の分と partialError を返す。
 func listeningSockets() ([]Socket, error) {
 	deadline := time.Now().Add(ListenersTimeout)
-	tcp, err := diagProto("tcp", syscall.IPPROTO_TCP, stateListen, deadline)
+	return bothProtos(func(name string, proto, state uint8) ([]Socket, error) {
+		return diagProto(name, proto, state, deadline)
+	})
+}
+
+func bothProtos(query func(name string, proto, state uint8) ([]Socket, error)) ([]Socket, error) {
+	tcp, err := query("tcp", syscall.IPPROTO_TCP, stateListen)
 	if err != nil {
 		return nil, err
 	}
-	udp, err := diagProto("udp", syscall.IPPROTO_UDP, stateClose, deadline)
+	udp, err := query("udp", syscall.IPPROTO_UDP, stateClose)
 	if err != nil {
-		return tcp, &partialError{err}
+		return tcp, Partial(err)
 	}
 	return append(tcp, udp...), nil
 }
@@ -185,6 +191,9 @@ func parseDiagMsg(name string, b []byte) (Socket, error) {
 // Docker は、cgroup を systemd に任せる設定なら docker-<id>.scope、自分で作る設定なら <id>。
 var containerCgroup = regexp.MustCompile(`^(?:docker-)?([0-9a-f]{64})(?:\.scope)?$`)
 
+// podmanCgroup は、Podman のコンテナの cgroup のディレクトリの名前。
+var podmanCgroup = regexp.MustCompile(`^libpod-[0-9a-f]{64}\.scope$`)
+
 // cgroupPaths は、cgroup の番号から、cgroup の根からのパスを引く対応を作る。
 // 64 bit のカーネルでは、番号はディレクトリの inode 番号と同じ。cgroup v2 でなければ空。
 func cgroupPaths(sys System) map[uint64]string {
@@ -214,6 +223,9 @@ func unitOf(path string) (unit, container string) {
 		// コンテナの中で systemd が動いていても、外から見た名前にする。
 		if m := containerCgroup.FindStringSubmatch(p); m != nil {
 			return p, m[1]
+		}
+		if podmanCgroup.MatchString(p) {
+			return p, "" // Podman のコンテナの名前は、まだ集めていない。
 		}
 	}
 	for _, p := range slices.Backward(parts) {

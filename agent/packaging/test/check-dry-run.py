@@ -58,7 +58,8 @@ check_listener("tcp", 18081, ["127.0.0.1"], r"listen-test\.service", None)
 check_listener("udp", 18080, ["127.0.0.1"], r"listen-test\.service", None)
 check_listener("tcp", 18082, ["127.0.0.1"], r"listen-sock\.socket", None)
 check_listener("tcp", 18083, ["0.0.0.0", "::"], r"docker\.service", "listen-pub")
-check_listener("tcp", 18084, ["0.0.0.0"], r"docker-[0-9a-f]{64}\.scope", "listen-host")
+# cgroup の名前は、Docker の cgroup driver(systemd か cgroupfs)で違う。
+check_listener("tcp", 18084, ["0.0.0.0"], r"docker-[0-9a-f]{64}\.scope|[0-9a-f]{64}", "listen-host")
 # つないだ側の TCP と、相手を決めた UDP は出ない。
 check(("tcp", 18090) not in ports, "確立した TCP の接続が入っている")
 check(("udp", 18090) not in ports, "相手を決めた UDP が入っている")

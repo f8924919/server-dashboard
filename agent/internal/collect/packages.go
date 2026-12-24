@@ -159,6 +159,9 @@ type partialError struct{ err error }
 func (e *partialError) Error() string { return e.err.Error() }
 func (e *partialError) Unwrap() error { return e.err }
 
+// Partial は、一部だけの失敗を表す誤りを作る。
+func Partial(err error) error { return &partialError{err} }
+
 // IsPartial は、Packages や Listeners が値と一緒に返した誤りが、一部だけの失敗かを返す。
 func IsPartial(err error) bool {
 	_, ok := err.(*partialError)
