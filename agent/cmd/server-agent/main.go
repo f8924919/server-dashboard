@@ -116,11 +116,8 @@ func collectLogins(sys collect.System, setting string) (payload.LoginsField, []p
 // collectListeners は、待ち受けているポートを集める。UDP だけが読めなければ、TCP の分を送り、errors に理由を書く。
 func collectListeners(sys collect.System, names *collect.ContainerNames) (payload.ListenersField, []payload.CollectError) {
 	ls, err := collect.Listeners(sys, names)
-	f := payload.ListenersField{Present: true, Value: ls}
+	f := payload.ListenersField{Present: true, Value: ls} // 全部の失敗なら ls は nil
 	if err != nil {
-		if !collect.IsPartial(err) {
-			f.Value = nil
-		}
 		return f, []payload.CollectError{{Source: "listeners", Message: err.Error()}}
 	}
 	return f, nil
