@@ -162,6 +162,34 @@ describe("表示", () => {
 		]);
 	});
 
+	it("止めたか一時停止したコンテナの unhealthy は、一覧でも詳細でも数えない", async () => {
+		const p = structuredClone(full) as typeof full;
+		const [web] = p.containers.items;
+		if (!web) throw new Error("fixture が空");
+		const of = (name: string, state: string) => ({ ...web, name, state });
+		p.containers.items = [
+			of("a", "running"),
+			of("b", "exited"),
+			of("c", "paused"),
+			of("d", "running"),
+		];
+		await ingest("ct-a", p as Payload);
+		const c = (await detail("ct-a")).containers;
+		expect(c.data?.items.map((i) => i.health)).toEqual(
+			Array(4).fill("unhealthy"),
+		);
+		expect(c.data?.unhealthy).toBe(2);
+		const res = await app.request(
+			"/api/servers",
+			{ headers: { "Cf-Access-Jwt-Assertion": userToken } },
+			env,
+		);
+		const s = ((await res.json()) as ServerListResponse).servers.find(
+			(x) => x.id === "ct-a",
+		)?.snapshot;
+		expect(s?.containers.data?.unhealthy).toBe(2);
+	});
+
 	it("0.1.0 のエージェント(health と restart_count が無い)は、failed にせず null で返す", async () => {
 		await ingest("ct-a", structuredClone(old) as Payload);
 		const c = (await detail("ct-a")).containers;

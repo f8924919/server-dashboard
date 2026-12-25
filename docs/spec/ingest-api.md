@@ -214,10 +214,11 @@ Content-Type: application/json
   2. token 付きで、タグの manifest に HEAD を送る(Accept は OCI と Docker の index と manifest)。`Docker-Content-Digest` をタグの digest として必ず保存する。
   3. どのコンテナでも、タグの digest が手元の digest と一致すれば、ここで終わる。
   4. 一致しないものがあれば、タグの index を GET し(Content-Type が無ければ本文で index かを見分ける)、`os` が linux で `architecture` が `host.arch` の manifest の digest を取る(タグが単一の manifest なら、その digest)。候補が無ければ `no_platform`、複数なら `ambiguous_platform`。
-  5. 手元の digest のうち、まだ調べていないものを digest で GET し、同じ arch の manifest の digest を取る。digest で取った中身は変わらないので、`manifest_platforms` に保存して使い回す。
+  5. 手元の digest のうち、まだ調べていないものを digest で GET し、同じ arch の manifest の digest を取る。digest で取った中身は変わらないので、`manifest_platforms` に保存して使い回す。レジストリに無かった(404)ものだけは、24 時間たったら確かめ直す(一時的な 404 のことがあるため)。
   6. 手元の digest の arch の manifest がどれも 4 と一致せず、`image_id` が手元の digest のどれとも違う(従来の保存方式で、`image_id` は config の digest)なら、4 の manifest を GET して config の digest を保存する。manifest の形だけが変わった場合(media type の変換、圧縮の違い)と、手元の digest がレジストリから消えた場合に、中身で比べるため。
 - 転送(3xx)には従わない。1 つの要求の締め切りは 10 秒、本文は 256 KiB まで。
 - 失敗の区分: `unauthorized`(token を付けても 401 / 403)、`not_found`(404)、`rate_limited`(429)、`realm_not_allowed`、`no_platform`、`ambiguous_platform`、`http`、`network`。
+- 1 つの参照で想定外の例外(応答の形が崩れているなど)が起きたら、その参照を `http` の失敗として記録し、ほかの参照の確認を続ける。
 - 使われなくなって 7 日たった参照の行は消す。
 
 ### 判定(読むとき)

@@ -261,6 +261,45 @@ describe("docker.io の一覧(名前の順)", () => {
 	});
 });
 
+describe("docker.io で、続きが空のとき", () => {
+	const ref = "docker.io/ex/app:1.9.0";
+	const first = ["1.9.0", "2.0.0-x", "3.0.0-x"];
+	/** 続きが空になった後に足された、前の方に並ぶ版を見つけること。 */
+	async function findsLater(r: FakeRegistry, ms: number) {
+		expect(await row(ref)).toMatchObject({ error: null, cursor: null });
+		r.lists.set(`${HUB}/ex/app`, ["1.10.0", ...first]);
+		await runTagChecks(env.DB, r.fetch, at(ms + TAG_RECHECK_MS));
+		await runTagChecks(env.DB, r.fetch, at(ms + TAG_RECHECK_MS + HOUR));
+		expect(await row(ref)).toMatchObject({ error: null, newer: "1.10.0" });
+	}
+
+	it("最後のページがちょうど満杯で、続きが空", async () => {
+		await use(ref);
+		const r = new FakeRegistry();
+		r.pageSize = 3;
+		r.linkOnFullPage = true;
+		r.lists.set(`${HUB}/ex/app`, first);
+		await runTagChecks(env.DB, r.fetch, T0);
+		expect(r.pages).toEqual([null, "3.0.0-x"]);
+		await findsLater(r, 0);
+	});
+
+	it("途中まで読んだ後に、続きのタグが消えた", async () => {
+		await use(ref);
+		const r = new FakeRegistry();
+		r.pageSize = 1;
+		r.lists.set(`${HUB}/ex/app`, [...first, "4.0.0-x"]);
+		await runTagChecks(env.DB, r.fetch, T0);
+		expect(await row(ref)).toMatchObject({
+			error: "incomplete",
+			cursor: "3.0.0-x",
+		});
+		r.lists.set(`${HUB}/ex/app`, first);
+		await runTagChecks(env.DB, r.fetch, at(HOUR));
+		await findsLater(r, HOUR);
+	});
+});
+
 describe("調べる参照", () => {
 	it("対象でない参照には、要求を送らない", async () => {
 		await use("docker.io/library/postgres:16-alpine");

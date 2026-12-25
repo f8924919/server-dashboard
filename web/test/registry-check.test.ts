@@ -9,13 +9,14 @@ import type {
 } from "../src/shared/api";
 import {
 	MAX_LOCAL_PER_REF,
+	MISSING_RECHECK_MS,
 	RECHECK_MS,
 	REQUEST_BUDGET,
 	RETENTION_MS,
 	runImageChecks,
 	SLOW_RECHECK_MS,
 } from "../src/worker/registry/check";
-import { dg, FakeRegistry } from "./fake-registry";
+import { dg, FakeRegistry, INDEX } from "./fake-registry";
 import {
 	insertServer,
 	type Keys,
@@ -471,5 +472,84 @@ describe("評価の指摘(実装後)", () => {
 		r.noContentType = true;
 		await runImageChecks(env.DB, r.fetch, T0);
 		expect((await updates("rc-arm")).items[0]?.update.status).toBe("latest");
+	});
+});
+
+describe("手元の digest がレジストリに無いとき", () => {
+	const missing = async () => {
+		await ingest("rc-arm", "arm64", [{ image_id: L }]);
+		const r = registry({ head: H, arm: P_NEW });
+		r.failures.push({ match: L, status: 404 });
+		await runImageChecks(env.DB, r.fetch, T0);
+		expect((await updates("rc-arm")).items[0]?.update.status).toBe("unknown");
+		r.log = [];
+		return r;
+	};
+
+	it("一時的な 404 なら、24 時間後に確かめ直して更新ありにする", async () => {
+		const r = await missing();
+		r.failures = [];
+		await runImageChecks(env.DB, r.fetch, at(MISSING_RECHECK_MS - 1));
+		expect(r.count(L)).toBe(0);
+		await runImageChecks(env.DB, r.fetch, at(MISSING_RECHECK_MS * 2));
+		expect(r.count(L)).toBe(1);
+		expect((await updates("rc-arm")).items[0]?.update.status).toBe("available");
+		// 取れた後は、もう取りに行かない。
+		await runImageChecks(env.DB, r.fetch, at(MISSING_RECHECK_MS * 4));
+		expect(r.count(L)).toBe(1);
+	});
+
+	it("無いままなら、確かめ直した時刻から数えて 24 時間は取りに行かない", async () => {
+		const r = await missing();
+		await runImageChecks(env.DB, r.fetch, at(MISSING_RECHECK_MS));
+		await runImageChecks(env.DB, r.fetch, at(MISSING_RECHECK_MS + 3600_000));
+		expect(r.count(L)).toBe(1);
+	});
+});
+
+describe("1 つの参照の異常が、ほかの参照の確認を止めない", () => {
+	const two = () =>
+		ingest("rc-arm", "arm64", [
+			{ name: "bad", image: "bad/x", repo_digests: [`bad/x@${L}`] },
+			{ name: "ok" },
+		]);
+	const errors = async () => {
+		const { results } = await env.DB.prepare(
+			"SELECT ref, error, checked_at FROM image_checks ORDER BY ref",
+		).all<{ ref: string; error: string | null; checked_at: string | null }>();
+		return results.map((x) => [x.ref, x.error, x.checked_at]);
+	};
+
+	it("index の manifests に null が混ざっている", async () => {
+		await two();
+		const r = registry({ head: L, arm: P_OLD });
+		r.tag(HUB, "bad/x", "latest", H);
+		r.blobs.set(H, { mediaType: INDEX, body: { manifests: [null] } });
+		await runImageChecks(env.DB, r.fetch, T0);
+		expect(await errors()).toEqual([
+			["docker.io/bad/x:latest", "no_platform", T0.toISOString()],
+			["docker.io/library/nginx:latest", null, T0.toISOString()],
+		]);
+	});
+
+	it("想定外の例外が起きた", async () => {
+		await two();
+		const r = registry({ head: L, arm: P_OLD });
+		const log = vi.spyOn(console, "error").mockImplementation(() => {});
+		const fetcher: typeof r.fetch = async (req) => {
+			if (!req.url.includes("/v2/bad/x/")) return r.fetch(req);
+			return {
+				get status(): number {
+					throw new TypeError("想定外");
+				},
+			} as Response;
+		};
+		await runImageChecks(env.DB, fetcher, T0);
+		expect(log).toHaveBeenCalledOnce();
+		log.mockRestore();
+		expect(await errors()).toEqual([
+			["docker.io/bad/x:latest", "http", T0.toISOString()],
+			["docker.io/library/nginx:latest", null, T0.toISOString()],
+		]);
 	});
 });

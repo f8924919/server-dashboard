@@ -85,7 +85,7 @@ export type ContainersData = {
 	running: number;
 	/** 更新があるコンテナの数(shared/updates.ts の hasUpdate)。 */
 	updates: number;
-	/** health が unhealthy のコンテナの数。 */
+	/** 稼働中で、health が unhealthy のコンテナの数。 */
 	unhealthy: number;
 };
 
