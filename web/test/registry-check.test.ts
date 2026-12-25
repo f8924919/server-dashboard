@@ -14,8 +14,10 @@ import {
 	REQUEST_BUDGET,
 	RETENTION_MS,
 	runImageChecks,
+	SEEN_REFRESH_MS,
 	SLOW_RECHECK_MS,
 } from "../src/worker/registry/check";
+import { runTagChecks } from "../src/worker/registry/tags";
 import { dg, FakeRegistry, INDEX } from "./fake-registry";
 import {
 	insertServer,
@@ -551,5 +553,163 @@ describe("1 つの参照の異常が、ほかの参照の確認を止めない",
 			["docker.io/bad/x:latest", "http", T0.toISOString()],
 			["docker.io/library/nginx:latest", null, T0.toISOString()],
 		]);
+	});
+});
+
+describe("1 台が大量に送っても、ほかのサーバーの確認を止めない", () => {
+	const HOUR = 3600_000;
+	const NAMES = Array.from({ length: 6 }, (_, i) => `ok/app${i}`);
+	/** 毎時、別の名前のイメージを 300 個送る。 */
+	const flood = (h: number) =>
+		Array.from({ length: 300 }, (_, i) => ({
+			name: `c${i}`,
+			image: `x/f${h}-${i}:1.0`,
+			repo_digests: [`x/f${h}-${i}@${dg("9")}`],
+		}));
+	const count = async (sql: string) =>
+		(await env.DB.prepare(sql).first<{ n: number }>())?.n ?? 0;
+
+	for (const [name, real] of [
+		["存在しないイメージ", false],
+		["実在するイメージ", true],
+	] as const) {
+		it(`${name}: 照合もタグの確認も進み、表が膨らまない`, async () => {
+			await env.DB.prepare("DELETE FROM image_tags").run();
+			const r = registry({ head: L, arm: P_OLD });
+			for (const n of NAMES) {
+				r.tag(HUB, n, "1.0", L);
+				r.lists.set(`${HUB}/${n}`, ["1.0", "1.1"]);
+			}
+			await ingest(
+				"rc-arm",
+				"arm64",
+				NAMES.map((n) => ({
+					name: n,
+					image: `${n}:1.0`,
+					repo_digests: [`${n}@${L}`],
+				})),
+			);
+			for (let h = 0; h < 8; h++) {
+				const items = flood(h);
+				if (real) {
+					for (const i of items) {
+						const repo = i.image.replace(":1.0", "");
+						r.tag(HUB, repo, "1.0", H);
+						r.lists.set(`${HUB}/${repo}`, ["1.0"]);
+					}
+				}
+				await ingest("rc-amd", "amd64", items);
+				const now = at(h * HOUR);
+				const res = await runImageChecks(env.DB, r.fetch, now);
+				expect(res.used).toBeLessThanOrEqual(REQUEST_BUDGET);
+				await runTagChecks(env.DB, r.fetch, now);
+				// ほかのサーバーの参照は、毎時すべて確かめている。
+				expect(
+					await count(
+						`SELECT COUNT(*) AS n FROM image_checks WHERE ref LIKE '%/ok/%' AND checked_at = '${now.toISOString()}'`,
+					),
+				).toBe(NAMES.length);
+			}
+			expect(
+				await count(
+					"SELECT COUNT(*) AS n FROM image_tags WHERE ref LIKE '%/ok/%' AND newer = '1.1'",
+				),
+			).toBe(NAMES.length);
+			// 送られた 2400 個のうち、確かめたものだけが残る。
+			expect(
+				await count("SELECT COUNT(*) AS n FROM image_checks"),
+			).toBeLessThan(8 * REQUEST_BUDGET);
+		});
+	}
+
+	it("版付きの参照を大量に送られても、ほかのサーバーのタグを確かめる", async () => {
+		await env.DB.prepare("DELETE FROM image_tags").run();
+		const r = new FakeRegistry();
+		const put = (repo: string, arch: string) => {
+			r.lists.set(`${HUB}/${repo}`, ["1.0", "1.1"]);
+			return env.DB.prepare(
+				"INSERT INTO image_checks (ref, arch, head_digest, checked_at, seen_at) VALUES (?1, ?2, 'sha256:x', ?3, ?3)",
+			).bind(`docker.io/${repo}:1.0`, arch, T0.toISOString());
+		};
+		const evil = Array.from({ length: 40 }, (_, i) => `evil/app${i}`);
+		await env.DB.batch([
+			...evil.map((n) => put(n, "amd64")),
+			put("ok/app", "arm64"),
+			// 前に確かめたことがあるので、due の並びでは後ろになる。
+			env.DB.prepare(
+				"INSERT INTO image_tags (ref, comparable, checked_at) VALUES ('docker.io/ok/app:1.0', 0, ?1)",
+			).bind(at(-48 * HOUR).toISOString()),
+		]);
+		const items = (names: string[]) =>
+			names.map((n) => ({
+				name: n,
+				image: `${n}:1.0`,
+				repo_digests: [`${n}@${L}`],
+			}));
+		await ingest("rc-amd", "amd64", items(evil));
+		await ingest("rc-arm", "arm64", items(["ok/app"]));
+		await runTagChecks(env.DB, r.fetch, T0);
+		await runTagChecks(env.DB, r.fetch, at(HOUR));
+		expect(
+			await count(
+				"SELECT COUNT(*) AS n FROM image_tags WHERE ref = 'docker.io/ok/app:1.0' AND newer = '1.1'",
+			),
+		).toBe(1);
+	});
+
+	it("同じイメージに架空の digest を大量に付けられても、ほかのサーバーの digest を調べる", async () => {
+		const fake = (h: number, i: number) =>
+			`sha256:${(h * 1000 + i).toString(16).padStart(64, "f")}`;
+		const r = registry({ head: H, arm: P_NEW });
+		await ingest("rc-arm", "arm64", [{ image_id: L }]);
+		for (let h = 0; h < 2; h++) {
+			await ingest(
+				"rc-amd",
+				"arm64",
+				Array.from({ length: 50 }, (_, i) => ({
+					name: `c${i}`,
+					repo_digests: [`nginx@${fake(h, i)}`],
+				})),
+			);
+			await runImageChecks(env.DB, r.fetch, at(h * HOUR));
+		}
+		expect((await updates("rc-arm")).items[0]?.update.status).toBe("available");
+	});
+});
+
+describe("参照の行", () => {
+	const rows = async () =>
+		(
+			await env.DB.prepare(
+				"SELECT ref, seen_at FROM image_checks UNION ALL SELECT digest, seen_at FROM manifest_platforms",
+			).all<{ ref: string; seen_at: string }>()
+		).results;
+
+	it("確かめるまで行を作らず、確認待ちと出す", async () => {
+		await ingest("rc-arm", "arm64", [{}]);
+		const res = await runImageChecks(
+			env.DB,
+			registry({ head: H, arm: P_NEW }).fetch,
+			T0,
+			0,
+		);
+		expect(res).toMatchObject({ checked: 0, due: 1 });
+		expect(await rows()).toEqual([]);
+		expect((await updates("rc-arm")).items[0]?.update.status).toBe("pending");
+	});
+
+	it("使われている行の seen_at は、12 時間ごとに書き直す", async () => {
+		await ingest("rc-arm", "arm64", [{ image_id: L }]);
+		const r = registry({ head: H, arm: P_NEW });
+		const seen = async (ms: number) => {
+			await runImageChecks(env.DB, r.fetch, at(ms));
+			const got = await rows();
+			expect(got).toHaveLength(2);
+			return new Set(got.map((x) => x.seen_at));
+		};
+		expect(await seen(0)).toEqual(new Set([T0.toISOString()]));
+		expect(await seen(SEEN_REFRESH_MS)).toEqual(new Set([T0.toISOString()]));
+		const later = SEEN_REFRESH_MS + 3600_000;
+		expect(await seen(later)).toEqual(new Set([at(later).toISOString()]));
 	});
 });

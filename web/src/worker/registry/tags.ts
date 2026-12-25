@@ -10,6 +10,7 @@ import {
 	imageTags,
 	type TagCheckError,
 } from "../db/schema";
+import { gatherGroups } from "./check";
 import {
 	BudgetExhausted,
 	type Credentials,
@@ -17,6 +18,7 @@ import {
 	RegistryClient,
 	RegistryError,
 } from "./client";
+import { fairOrder } from "./fair";
 import { parseRef, type Registry } from "./ref";
 import { parseVersionTag, pickNewer } from "./version";
 
@@ -149,6 +151,20 @@ export async function checkTags(
 	};
 }
 
+/** 今はどのサーバーも使っていない参照は、まとめて 1 台分と数える。 */
+const NO_SERVER: ReadonlySet<string> = new Set([""]);
+
+/** 参照ごとの、使っているサーバー(arch によらない)。 */
+async function serversByRef(d1: D1Database): Promise<Map<string, Set<string>>> {
+	const out = new Map<string, Set<string>>();
+	for (const g of await gatherGroups(d1)) {
+		const s = out.get(g.ref) ?? new Set<string>();
+		for (const id of g.servers) s.add(id);
+		out.set(g.ref, s);
+	}
+	return out;
+}
+
 /** 調べる参照。レジストリにあることを照合が確かめ、最近まで使われていた、版の形のタグ。 */
 async function gatherTargets(d1: D1Database, now: Date): Promise<Target[]> {
 	const rows = await drizzle(d1)
@@ -220,8 +236,17 @@ export async function runTagChecks(
 	/** 回数制限(429)を返したレジストリには、この回はもう送らない。 */
 	const limited = new Set<Registry>();
 	let checked = 0;
-	for (const t of due) {
-		if (limited.has(t.registry)) continue;
+	const servers = due.length > 0 ? await serversByRef(d1) : null;
+	const order = fairOrder(
+		due.map((target) => ({
+			target,
+			servers: servers?.get(target.ref) ?? NO_SERVER,
+		})),
+		now,
+		() => client.used,
+		(x) => limited.has(x.target.registry),
+	);
+	for (const { target: t } of order) {
 		const saved =
 			(client.knowsChallenge(t.registry) ? 1 : 0) +
 			(client.mayRetryLogin(t.registry) ? 0 : 1);
