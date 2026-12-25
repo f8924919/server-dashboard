@@ -20,6 +20,7 @@ import {
 	RegistryError,
 	selectPlatform,
 } from "./client";
+import { fairOrder, interleave } from "./fair";
 import { checkKey, manifestKey } from "./judge";
 import { parseRef, type Registry, sameRepoDigests } from "./ref";
 
@@ -33,10 +34,12 @@ export const SLOW_RECHECK_MS = 24 * 60 * 60 * 1000;
 export const MISSING_RECHECK_MS = 24 * 60 * 60 * 1000;
 /** 使われなくなってから消すまで。 */
 export const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+/** 使われている行の seen_at を書き直す間隔。毎時すべての行を書かないため。RETENTION_MS と tags.ts の IN_USE_MS より十分短くする。 */
+export const SEEN_REFRESH_MS = 12 * 60 * 60 * 1000;
 /** 1 つの参照で、1 回の Cron に調べる手元の digest の数。残りは次の回。 */
 export const MAX_LOCAL_PER_REF = 3;
 
-type Local = { digests: Set<string>; imageId: string };
+type Local = { server: string; digests: Set<string>; imageId: string };
 
 export type Group = {
 	ref: string;
@@ -45,6 +48,8 @@ export type Group = {
 	tag: string;
 	arch: string;
 	locals: Local[];
+	/** この参照を使っているサーバー。 */
+	servers: Set<string>;
 };
 
 const repoKey = (g: Group) => `${g.registry}/${g.repo}`;
@@ -64,7 +69,7 @@ function looksLikeIndex(r: { mediaType: string; body?: unknown }): boolean {
 export async function gatherGroups(d1: D1Database): Promise<Group[]> {
 	const { results } = await d1
 		.prepare(
-			`SELECT DISTINCT s.arch AS arch,
+			`SELECT DISTINCT s.server_id AS server, s.arch AS arch,
 				json_extract(i.value, '$.image') AS image,
 				json_extract(i.value, '$.image_id') AS image_id,
 				json_extract(i.value, '$.repo_digests') AS digests
@@ -76,7 +81,13 @@ export async function gatherGroups(d1: D1Database): Promise<Group[]> {
 				AND json_type(i.value, '$.repo_digests') = 'array'
 				AND json_array_length(i.value, '$.repo_digests') > 0`,
 		)
-		.all<{ arch: string; image: string; image_id: unknown; digests: string }>();
+		.all<{
+			server: string;
+			arch: string;
+			image: string;
+			image_id: unknown;
+			digests: string;
+		}>();
 
 	const groups = new Map<string, Group>();
 	for (const r of results) {
@@ -105,10 +116,13 @@ export async function gatherGroups(d1: D1Database): Promise<Group[]> {
 				tag: p.tag,
 				arch: r.arch,
 				locals: [],
+				servers: new Set(),
 			};
 			groups.set(key, g);
 		}
+		g.servers.add(r.server);
 		g.locals.push({
+			server: r.server,
 			digests: local,
 			imageId: typeof r.image_id === "string" ? r.image_id : "",
 		});
@@ -127,8 +141,8 @@ const isSlow = (r: ImageCheck | undefined) =>
 	r?.error === "unauthorized" || r?.error === "not_found";
 
 /**
- * 未確認を先に、次に確かめた時刻の古い順。非公開か存在しない参照は最後に回す
- * (乗っ取られたサーバーが存在しない参照を大量に送っても、ほかの参照の確認を止めないため)。
+ * 1 台の中での順。未確認を先に、次に確かめた時刻の古い順。非公開か存在しない参照は最後に回す
+ * (存在しない参照が多くても、同じサーバーのほかの参照の確認を止めないため)。サーバーの間は fairOrder。
  */
 function dueOrder(a: ImageCheck | undefined, b: ImageCheck | undefined) {
 	const sa = isSlow(a) ? 1 : 0;
@@ -217,11 +231,18 @@ export async function checkOne(
 		if (!platform) return { check, manifests };
 
 		// 手元の digest の、同じ arch の manifest の digest。まだ調べていないものを先にする。
+		// 1 台が架空の digest を大量に送っても、ほかのサーバーの digest を調べられるよう、サーバーごとに 1 つずつ取る。
 		const knownOf = (d: string) =>
 			known.get(manifestKey(repoKey(g), d, g.arch));
-		const pending = [...new Set(unmatched.flatMap((l) => [...l.digests]))]
-			.filter((d) => d !== platform && needsFetch(knownOf(d), nowIso))
-			.sort((a, b) => Number(!!knownOf(a)) - Number(!!knownOf(b)));
+		const pending = interleave(
+			[...g.servers].map((id) =>
+				unmatched
+					.filter((l) => l.server === id)
+					.flatMap((l) => [...l.digests])
+					.filter((d) => d !== platform && needsFetch(knownOf(d), nowIso))
+					.sort((a, b) => Number(!!knownOf(a)) - Number(!!knownOf(b))),
+			),
+		);
 		for (const d of pending.slice(0, MAX_LOCAL_PER_REF)) {
 			const m: ManifestPlatform = {
 				repo: repoKey(g),
@@ -283,8 +304,9 @@ export async function runImageChecks(
 	const groups = await gatherGroups(d1);
 
 	// D1 の 1 回の起動あたりのクエリの数を抑えるため、行ごとではなく json_each で 1 文にまとめる。
-	// 使われている参照と手元の digest の seen_at を今にし、使われなくなって久しい行を消す。
-	const seenChecks = groups.map((g) => [g.ref, g.arch]);
+	// 使われている行の seen_at を今にし、使われなくなって久しい行を消す。まだ確かめていない参照の行は
+	// 作らない(架空の参照を大量に送られたときに、表と書き込みが増えないため)。
+	const seenChecks = groups.map((g) => checkKey(g.ref, g.arch));
 	const seenManifests = [
 		...new Set(
 			groups.flatMap((g) =>
@@ -295,20 +317,20 @@ export async function runImageChecks(
 		),
 	];
 	const cutoff = new Date(now.getTime() - RETENTION_MS).toISOString();
+	const refreshBefore = new Date(now.getTime() - SEEN_REFRESH_MS).toISOString();
 	await d1.batch([
 		d1
 			.prepare(
-				`INSERT INTO image_checks (ref, arch, seen_at)
-				SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), ?2 FROM json_each(?1) WHERE true
-				ON CONFLICT (ref, arch) DO UPDATE SET seen_at = excluded.seen_at`,
+				`UPDATE image_checks SET seen_at = ?2
+				WHERE seen_at < ?3 AND (ref || char(10) || arch) IN (SELECT value FROM json_each(?1))`,
 			)
-			.bind(JSON.stringify(seenChecks), nowIso),
+			.bind(JSON.stringify(seenChecks), nowIso, refreshBefore),
 		d1
 			.prepare(
 				`UPDATE manifest_platforms SET seen_at = ?2
-				WHERE (repo || char(10) || digest || char(10) || arch) IN (SELECT value FROM json_each(?1))`,
+				WHERE seen_at < ?3 AND (repo || char(10) || digest || char(10) || arch) IN (SELECT value FROM json_each(?1))`,
 			)
-			.bind(JSON.stringify(seenManifests), nowIso),
+			.bind(JSON.stringify(seenManifests), nowIso, refreshBefore),
 		d1.prepare("DELETE FROM image_checks WHERE seen_at < ?1").bind(cutoff),
 		d1
 			.prepare("DELETE FROM manifest_platforms WHERE seen_at < ?1")
@@ -342,8 +364,13 @@ export async function runImageChecks(
 	const limited = new Set<Registry>();
 	const checks: (Outcome["check"] & { ref: string; arch: string })[] = [];
 	const newManifests: ManifestPlatform[] = [];
-	for (const g of due) {
-		if (limited.has(g.registry)) continue;
+	const order = fairOrder(
+		due,
+		now,
+		() => client.used,
+		(g) => limited.has(g.registry),
+	);
+	for (const g of order) {
 		if (client.remaining < maxRequests(client, g)) break;
 		let out: Outcome;
 		try {
