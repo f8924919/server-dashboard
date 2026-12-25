@@ -18,6 +18,8 @@ export class FakeRegistry {
 	lists = new Map<string, string[]>();
 	/** 1 ページの件数の上限(n より優先)。 */
 	pageSize = 1000;
+	/** 最後のページがちょうど満杯でも Link を付ける(2026-12 に Docker Hub で観測)。 */
+	linkOnFullPage = false;
 	/** 返したタグの一覧のページの、last の値(先頭からなら null)。 */
 	pages: (string | null)[] = [];
 	/** 要求の記録: "METHOD URL" */
@@ -87,7 +89,8 @@ export class FakeRegistry {
 		}
 		const tags = list.slice(from, from + this.pageSize);
 		const headers: Record<string, string> = {};
-		if (from + tags.length < list.length) {
+		const full = this.linkOnFullPage && tags.length === this.pageSize;
+		if (full || from + tags.length < list.length) {
 			headers.Link = `<https://evil.example/v2/${repo}/tags/list?last=x>; rel="next"`;
 		}
 		return Response.json(

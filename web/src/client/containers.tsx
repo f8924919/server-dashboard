@@ -5,6 +5,7 @@ import type {
 	ContainersSummary,
 	ContainerUpdate,
 } from "../shared/api";
+import { isUnhealthy } from "../shared/health";
 import { dateTime, relativeTime } from "./format";
 
 /** ダッシュボードのカードの 1 行。 */
@@ -128,7 +129,7 @@ function DigestStatus({ update }: { update: ContainerUpdate }) {
 	}
 }
 
-/** 詳細の表の「状態」の欄。health と再起動の回数を添える(古いエージェントでは null)。 */
+/** 詳細の表の「状態」の欄。稼働中なら health を、あれば再起動の回数を添える(古いエージェントでは null)。 */
 function StateCell({ item }: { item: ContainerItem }) {
 	return (
 		<>
@@ -139,11 +140,12 @@ function StateCell({ item }: { item: ContainerItem }) {
 			) : (
 				<span className="muted">{item.state}</span>
 			)}
-			{item.health === "unhealthy" ? (
+			{isUnhealthy(item) ? (
 				<span className="flag flag-warning">
 					(<span aria-hidden="true">▲</span> unhealthy)
 				</span>
 			) : (
+				item.state === "running" &&
 				item.health !== null && <span className="muted">({item.health})</span>
 			)}
 			{item.restart_count !== null && item.restart_count > 0 && (

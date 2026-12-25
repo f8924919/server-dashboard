@@ -393,8 +393,8 @@ export class RegistryClient {
 
 type IndexEntry = {
 	digest?: unknown;
-	platform?: { os?: unknown; architecture?: unknown };
-};
+	platform?: { os?: unknown; architecture?: unknown } | null;
+} | null;
 
 /**
  * index から、linux のその arch の manifest の digest を選ぶ。
@@ -411,7 +411,7 @@ export function selectPlatform(
 	if (!Array.isArray(manifests)) return { error: "no_platform" };
 	const found = (manifests as IndexEntry[]).filter(
 		(m) =>
-			m.platform?.os === "linux" &&
+			m?.platform?.os === "linux" &&
 			m.platform.architecture === arch &&
 			typeof m.digest === "string" &&
 			DIGEST_RE.test(m.digest),

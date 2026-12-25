@@ -18,6 +18,8 @@ export const RECHECK_MS = 6 * 60 * 60 * 1000;
 export const STALE_MS = 24 * 60 * 60 * 1000;
 /** 応答の本文の上限。1 件で十数 KB なので、10 件には十分。 */
 export const MAX_BODY_BYTES = 1024 * 1024;
+/** 要求の締め切り。応答が止まっても、毎時の Cron の残りを止めないため。 */
+export const REQUEST_TIMEOUT_MS = 10_000;
 const LOG_BODY_CHARS = 200;
 const ROW_ID = 1;
 
@@ -150,6 +152,7 @@ async function fetchLatest(
 					"user-agent": "server-dashboard",
 				},
 				redirect: "manual",
+				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 			}),
 		);
 	} catch (e) {

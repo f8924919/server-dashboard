@@ -19,6 +19,7 @@ import type {
 	SnapshotSummary,
 	SystemdDetail,
 } from "../../shared/api";
+import { isUnhealthy } from "../../shared/health";
 import { isLocalOnly } from "../../shared/listeners";
 import { hasUpdate } from "../../shared/updates";
 import { agentUpdate, loadAgentRelease, toInfo } from "../agentRelease";
@@ -200,7 +201,7 @@ export function readContainers(
 			count: items.length,
 			running: items.filter((i) => i.state === "running").length,
 			updates: items.filter((i) => hasUpdate(i.update)).length,
-			unhealthy: items.filter((i) => i.health === "unhealthy").length,
+			unhealthy: items.filter(isUnhealthy).length,
 			items,
 		},
 	};

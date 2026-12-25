@@ -29,6 +29,8 @@ export const REQUEST_BUDGET = 40;
 export const RECHECK_MS = 50 * 60 * 1000;
 /** 非公開か存在しない参照は、確かめ直す間隔を長くする。 */
 export const SLOW_RECHECK_MS = 24 * 60 * 60 * 1000;
+/** レジストリに無かった手元の digest を、確かめ直すまでの間隔(一時的な 404 を覚え続けないため)。 */
+export const MISSING_RECHECK_MS = 24 * 60 * 60 * 1000;
 /** 使われなくなってから消すまで。 */
 export const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 /** 1 つの参照で、1 回の Cron に調べる手元の digest の数。残りは次の回。 */
@@ -151,7 +153,16 @@ type Outcome = {
 	manifests: ManifestPlatform[];
 };
 
-/** 1 つの参照を確かめる。RegistryError は error の区分として記録し、それまでに分かった値は残す。 */
+/** 手元の digest を調べる要があるか。digest で取った中身は変わらないが、「無い」は変わり得る。 */
+function needsFetch(m: ManifestPlatform | undefined, nowIso: string): boolean {
+	if (!m) return true;
+	return (
+		m.status === "not_found" &&
+		Date.parse(nowIso) - Date.parse(m.fetchedAt) >= MISSING_RECHECK_MS
+	);
+}
+
+/** 1 つの参照を確かめる。失敗は error の区分として記録し、それまでに分かった値は残す。 */
 export async function checkOne(
 	client: RegistryClient,
 	g: Group,
@@ -205,12 +216,12 @@ export async function checkOne(
 		const platform = check.platformDigest;
 		if (!platform) return { check, manifests };
 
-		// 手元の digest の、同じ arch の manifest の digest(digest で取った中身は変わらない)。
-		const pending = [
-			...new Set(unmatched.flatMap((l) => [...l.digests])),
-		].filter(
-			(d) => d !== platform && !known.has(manifestKey(repoKey(g), d, g.arch)),
-		);
+		// 手元の digest の、同じ arch の manifest の digest。まだ調べていないものを先にする。
+		const knownOf = (d: string) =>
+			known.get(manifestKey(repoKey(g), d, g.arch));
+		const pending = [...new Set(unmatched.flatMap((l) => [...l.digests]))]
+			.filter((d) => d !== platform && needsFetch(knownOf(d), nowIso))
+			.sort((a, b) => Number(!!knownOf(a)) - Number(!!knownOf(b)));
 		for (const d of pending.slice(0, MAX_LOCAL_PER_REF)) {
 			const m: ManifestPlatform = {
 				repo: repoKey(g),
@@ -244,11 +255,7 @@ export async function checkOne(
 			(l) =>
 				!l.digests.has(platform) &&
 				!l.digests.has(l.imageId) &&
-				![...l.digests].some(
-					(d) =>
-						known.get(manifestKey(repoKey(g), d, g.arch))?.platformDigest ===
-						platform,
-				),
+				![...l.digests].some((d) => knownOf(d)?.platformDigest === platform),
 		);
 		if (needConfig && !check.configDigest) {
 			const m = await client.manifest(g.registry, g.repo, platform, "GET");
@@ -257,7 +264,10 @@ export async function checkOne(
 		return { check, manifests };
 	} catch (e) {
 		if (e instanceof RegistryError) return fail(e.kind);
-		throw e;
+		if (e instanceof BudgetExhausted) throw e;
+		// 想定外の例外でも記録を進め、同じ参照が毎回先頭に来てほかを止めないようにする。
+		console.error("イメージの確認が失敗した", e);
+		return fail("http");
 	}
 }
 
@@ -378,7 +388,9 @@ export async function runImageChecks(
 						json_extract(value, '$.status'), json_extract(value, '$.platformDigest'),
 						json_extract(value, '$.fetchedAt'), json_extract(value, '$.seenAt')
 					FROM json_each(?1) WHERE true
-					ON CONFLICT (repo, digest, arch) DO NOTHING`,
+					ON CONFLICT (repo, digest, arch) DO UPDATE SET
+						status = excluded.status, platform_digest = excluded.platform_digest,
+						fetched_at = excluded.fetched_at`,
 				)
 				.bind(JSON.stringify(newManifests)),
 		]);

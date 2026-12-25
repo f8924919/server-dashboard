@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
 	ServerDetailResponse,
 	ServerListResponse,
@@ -299,6 +299,20 @@ describe("checkAgentRelease", () => {
 			});
 		});
 	}
+
+	it("応答が止まったら 10 秒で打ち切り、失敗を記録する", async () => {
+		const c = new AbortController();
+		const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(c.signal);
+		const fetcher: Fetcher = (req) =>
+			new Promise((_, reject) => {
+				req.signal.addEventListener("abort", () => reject(req.signal.reason));
+				c.abort(new Error("時間切れ"));
+			});
+		const res = await checkAgentRelease(env.DB, fetcher, now);
+		expect(timeout).toHaveBeenCalledWith(10_000);
+		timeout.mockRestore();
+		expect(res.error).toBe("network");
+	});
 
 	it("一度も成功していなくても、失敗を記録する", async () => {
 		await checkAgentRelease(

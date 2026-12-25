@@ -101,10 +101,11 @@ export async function checkTags(
 			if (last === undefined) {
 				if (page.more) {
 					error = "http"; // 空なのに続きがあるという応答。進めないのでやめる
-				} else if (cursor !== null && !byName) {
-					cursor = null; // 目印のタグが消えた。次の回に先頭から読み直す
 				} else {
-					error = null;
+					// 名前の順なら、読み終えた(最後のページがちょうど満杯でも Link が付く)。
+					// 作られた順で続きが空なら、目印のタグが消えた。どちらも、次は先頭から読み直す。
+					if (cursor === null || byName) error = null;
+					cursor = null;
 				}
 				break;
 			}

@@ -11,6 +11,7 @@ import type {
 	PackagesSummary,
 	SystemdSummary,
 } from "../../shared/api";
+import { isUnhealthy } from "../../shared/health";
 import { hasUpdate } from "../../shared/updates";
 import { CONTAINER_HEALTH } from "../ingest/schema";
 import { judge, type Lookups } from "../registry/judge";
@@ -125,7 +126,7 @@ export function summarizeContainers(
 	for (const i of c.items) {
 		if (!isContainer(i)) return FAILED;
 		if (i.state === "running") running++;
-		if (i.health === "unhealthy") unhealthy++;
+		if (isUnhealthy(i)) unhealthy++;
 		if (hasUpdate(judge(i, row.arch, lookups, now))) updates++;
 	}
 	return {
