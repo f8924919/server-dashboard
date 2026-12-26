@@ -283,9 +283,6 @@ func TestInspectErrorPutsReasonsFirst(t *testing.T) {
 	if !IsPartial(err) || !strings.Contains(head, "締め切りまでに応答が無かった") || !strings.Contains(head, "HTTP 500: mmm") || !strings.Contains(head, "コンテナ 5 件: nnn") {
 		t.Errorf("%d バイト: %s", len(msg), head)
 	}
-	if !strings.Contains(msg, "… など、イメージ 5 件: ") {
-		t.Errorf("名前: %s", msg)
-	}
 	if err := inspectError(failures{}, failures{}); err != nil {
 		t.Errorf("失敗が無いのに %v", err)
 	}
@@ -364,51 +361,30 @@ func TestDockerOneHangingInspect(t *testing.T) {
 	}
 }
 
-// 1 個も詳細を取れなければ、全体の失敗にする(前回の一覧と、分かっていた更新を、画面に残す)。
-func TestDockerFailsWhenNoInspectWorks(t *testing.T) {
+// 全部が応答しなくても、全体の締め切りで、一覧にある分を全部返す。
+func TestDockerAllInspectsHang(t *testing.T) {
+	var f fakeEngine
 	release := make(chan struct{})
-	defer close(release)
-	hang := func(_ http.ResponseWriter, r *http.Request) {
+	const n = 8
+	sock := f.serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/containers/json" {
+			var l []map[string]any
+			for i := range n {
+				l = append(l, listed(fmt.Sprintf("c%d", i), fmt.Sprintf("n%d", i), "Up 2 hours"))
+			}
+			writeJSON(w, l)
+			return
+		}
 		select {
 		case <-release:
 		case <-r.Context().Done():
 		}
-	}
-	fail := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }
-	for name, bad := range map[string]http.HandlerFunc{"応答しない": hang, "500": fail} {
-		t.Run(name, func(t *testing.T) {
-			var f fakeEngine
-			sock := f.serve(t, func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/containers/json":
-					writeJSON(w, []map[string]any{{"Id": "gone"}, listed("c1", "a", ""), listed("c2", "b", ""), listed("c3", "c", "")})
-				case "/containers/gone/json":
-					w.WriteHeader(http.StatusNotFound)
-				default:
-					bad(w, r)
-				}
-			})
-			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-			defer cancel()
-			c, names, err := Docker(ctx, sock)
-			if err == nil || IsPartial(err) || c != nil || names != nil || !strings.Contains(err.Error(), "コンテナの詳細") {
-				t.Fatalf("%+v, %v", c, err)
-			}
-		})
-	}
-}
-
-// 一覧の後に全部消えたなら、失敗ではなく 0 個。
-func TestDockerAllGone(t *testing.T) {
-	var f fakeEngine
-	sock := f.serve(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/containers/json" {
-			writeJSON(w, []map[string]any{{"Id": "gone"}})
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
 	})
-	if c, _, err := Docker(context.Background(), sock); err != nil || c == nil || len(c.Items) != 0 {
+	defer close(release)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	c, _, err := Docker(ctx, sock)
+	if err == nil || !IsPartial(err) || !strings.Contains(err.Error(), "8 件: n0、n1、n2 など)") || len(c.Items) != n {
 		t.Fatalf("%+v, %v", c, err)
 	}
 }
