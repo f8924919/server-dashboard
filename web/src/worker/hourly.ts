@@ -16,6 +16,7 @@ export async function runHourly(
 	now: Date,
 	budget = REQUEST_BUDGET,
 	credentials: Partial<Record<Registry, Credentials>> = {},
+	releaseToken?: string,
 	jobs: {
 		images: typeof runImageChecks;
 		release: typeof checkAgentRelease;
@@ -31,7 +32,7 @@ export async function runHourly(
 		Promise.resolve().then(() =>
 			jobs.images(d1, fetcher, now, budget, credentials),
 		),
-		Promise.resolve().then(() => jobs.release(d1, fetcher, now)),
+		Promise.resolve().then(() => jobs.release(d1, fetcher, now, releaseToken)),
 	]);
 	if (images.status === "fulfilled") {
 		const r = images.value;

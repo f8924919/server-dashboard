@@ -8,6 +8,7 @@ import {
 	sqliteTable,
 	text,
 } from "drizzle-orm/sqlite-core";
+import type { AgentReleaseError } from "../../shared/api";
 
 /** 登録済みのサーバー。Access の Service Token の Client ID で、取り込みの送り手を決める。 */
 export const servers = sqliteTable("servers", {
@@ -268,8 +269,9 @@ export const AGENT_RELEASE_ERRORS = [
 	"network",
 	"too_large",
 	"invalid",
-] as const;
-export type AgentReleaseError = (typeof AGENT_RELEASE_ERRORS)[number];
+	"auth",
+	"token_invalid",
+] as const satisfies readonly AgentReleaseError[];
 
 /** GitHub Releases の、エージェントの最新の版(agent/vX.Y.Z)。1 行だけ。毎時の Cron が書く。 */
 export const agentRelease = sqliteTable(

@@ -24,6 +24,7 @@ export default {
 						now,
 						REQUEST_BUDGET,
 						registryCredentials(env),
+						env.GH_RELEASES_TOKEN,
 					),
 				);
 				return;

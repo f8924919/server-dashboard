@@ -218,6 +218,19 @@ export type ServerSummary = {
 	snapshot: SnapshotSummary | null;
 };
 
+/** エージェントの Release の確認の、失敗の区分。画面の文言は client/agent.tsx。 */
+export type AgentReleaseError =
+	| "http"
+	| "rate_limited"
+	| "redirect"
+	| "network"
+	| "too_large"
+	| "invalid"
+	/** 付けたトークンを GitHub が拒んだ。 */
+	| "auth"
+	/** トークンの形が不正なので、要求を送らなかった。 */
+	| "token_invalid";
+
 /** GitHub Releases の、エージェントの最新の版の確認。 */
 export type AgentReleaseInfo = {
 	/** 最新の x.y.z。リリースが無ければ null。 */
@@ -228,7 +241,7 @@ export type AgentReleaseInfo = {
 	ok_at: string | null;
 	checked_at: string;
 	/** 最後の確認の失敗の区分。成功したら null。 */
-	error: string | null;
+	error: AgentReleaseError | null;
 	/** 最後の成功から 24 時間を超えた。一度も成功していなければ false。 */
 	stale: boolean;
 };

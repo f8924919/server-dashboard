@@ -1,13 +1,15 @@
-import type { AgentReleaseInfo } from "../shared/api";
+import type { AgentReleaseError, AgentReleaseInfo } from "../shared/api";
 import { dateTime, relativeTime } from "./format";
 
-const ERROR_TEXT: Record<string, string> = {
+const ERROR_TEXT: Record<AgentReleaseError, string> = {
 	http: "GitHub がエラーを返した",
 	rate_limited: "GitHub の回数制限",
 	redirect: "リダイレクトされた",
 	network: "接続できない",
 	too_large: "応答が大きすぎる",
 	invalid: "応答を読めない",
+	auth: "GitHub がトークンを拒否",
+	token_invalid: "GH_RELEASES_TOKEN の形が不正",
 };
 
 /** ダッシュボードのカードの行。新しいリリースがあるときだけ出す。 */

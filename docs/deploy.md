@@ -40,14 +40,15 @@
 | `OPERATOR_EMAILS` | 設定を変えられる人のメールアドレス(カンマ区切り)。Access で許可したものと同じ |
 
 3. 任意: Docker Hub のイメージの確認が「判定不能(レジストリの回数制限)」になるなら、下の「Docker Hub にログインする」を行う。
-4. まだなら、`docs/workflow.md` の「リポジトリの設定」(main のルールセット、secret scanning など)も行う。
+4. 任意: サーバーの詳細の「最新リリース」が「GitHub の回数制限」で取れないなら、下の「GitHub のトークンを付ける」を行う。
+5. まだなら、`docs/workflow.md` の「リポジトリの設定」(main のルールセット、secret scanning など)も行う。
 
 ## 3. 初回のデプロイ
 
 1. 1 と 2 を済ませてから、デプロイの workflow を含む PR をマージする(先にマージすると、Secret が無いので「Set the D1 database id」で失敗する。Cloudflare には何もしないので、準備の後に Run workflow で動かし直せばよい)。`main` への push で、Actions の「Deploy」が動く。動かなければ、Actions の「Deploy」から Run workflow で `main` を選んで動かす。
 2. ログで確かめる。
    - 「Apply D1 migrations」で、`0000` から最新までが適用されている。
-   - 「Deploy」で、Secret が 3 つ(`(hidden)`。Docker Hub にログインする設定を足したら 5 つ)あり、エラーなく終わる。
+   - 「Deploy」で、Secret が 3 つ(`(hidden)`。Docker Hub にログインする設定を足したら 2 つ、GitHub のトークンを足したら 1 つ増える)あり、エラーなく終わる。
    - 失敗したら、ログの最後のエラーを見る(権限なら 1-6、Secret が空なら 2-2)。直してから Run workflow で動かし直す。マイグレーションは適用済みのものを飛ばすので、動かし直してよい。
 3. **Access を通らない経路が無いこと**: Workers & Pages の `server-dashboard` の Settings の Domains & Routes で、workers.dev と Preview URLs が無効(Disabled)になっている。
 4. **ホスト名を付ける**: Workers & Pages の `server-dashboard` の Settings の Domains & Routes で、Custom domain として 1-5 のホスト名を足す。これで初めて外から届く(前の項目のとおり、`workers.dev` とプレビューの URL は無効)。
@@ -127,7 +128,7 @@ Workers の無料プランの CPU の上限は、1 回の実行で 10 ms。超�
 
 GitHub の Environment `production` の Secret を直し、Actions の「Deploy」を Run workflow で動かす。Worker の Secret は、デプロイのたびに Environment の値で上書きされるので、Cloudflare のダッシュボードで直しても次のデプロイで戻る。
 
-任意の Secret(`DOCKERHUB_USERNAME` と `DOCKERHUB_TOKEN`)は、Environment から消しても Worker には残る(wrangler は渡さなかった Secret を消さない)。やめるときは、Environment から 2 つとも消し、Workers & Pages の `server-dashboard` の Settings の Variables and Secrets で、2 つとも消す。
+任意の Secret(`DOCKERHUB_USERNAME` と `DOCKERHUB_TOKEN` の組、`GH_RELEASES_TOKEN`)は、Environment から消しても Worker には残る(wrangler は渡さなかった Secret を消さない)。やめるときは、Environment から消し(Docker Hub は 2 つとも)、Workers & Pages の `server-dashboard` の Settings の Variables and Secrets でも消す。最後に、発行元(Docker Hub、GitHub)でトークンを削除する。
 
 ## クレデンシャルを作り直すとき
 
@@ -138,6 +139,7 @@ GitHub の Environment `production` の Secret を直し、Actions の「Deploy�
 | サーバーの Service Token | そのサーバーの送信が Access に拒否され(エージェントのログに `HTTP 302`)、15 分後にダッシュボードで Stale になる |
 | `CLOUDFLARE_API_TOKEN` | デプロイの workflow が失敗する。動いている Worker は止まらない |
 | `DOCKERHUB_TOKEN` | docker.io の照合が匿名に戻る(Observability に「レジストリがログインを拒んだ」) |
+| `GH_RELEASES_TOKEN` | エージェントの最新のリリースを取れなくなる。最後の成功から 24 時間たつと、サーバーの詳細に「▲ 確認できていない(GitHub がトークンを拒否)」と出る。ほかの機能は止まらない |
 
 ### サーバーの Service Token
 
@@ -166,6 +168,10 @@ GitHub の Environment `production` の Secret を直し、Actions の「Deploy�
 
 「Docker Hub にログインする」の 1 で新しい token を作り、2 の `DOCKERHUB_TOKEN` を差し替えて、3 と 4 で確かめる。確かめた後に、Docker Hub で古い token を削除する。
 
+### `GH_RELEASES_TOKEN`
+
+「GitHub のトークンを付ける」の 1 で新しいトークンを作り(今のトークンの Regenerate token でもよい)、2 の値を差し替えて、3 と 4 で確かめる。新しく作った場合は、確かめた後に古いトークンを削除する。
+
 ## Docker Hub にログインする
 
 Docker Hub は、匿名の回数を IP ごとに数える。Workers の外向きの IP はほかの利用者と共有されるので、こちらの要求が少なくても回数制限(429)になることがある。アカウントでログインすると、アカウントごとに数えられる。
@@ -181,7 +187,23 @@ Docker Hub は、匿名の回数を IP ごとに数える。Workers の外向き
 | `DOCKERHUB_USERNAME` | Docker Hub のユーザー名 |
 | `DOCKERHUB_TOKEN` | 1 の Personal access token |
 
-3. Actions の「Deploy」を Run workflow で動かす。「Deploy」のログで、Secret が 5 つ書かれたと出ることを確かめる。
+3. Actions の「Deploy」を Run workflow で動かす。「Deploy」のログの「Secret を n 個書きました」に、2 つの名前があることを確かめる。
 4. 次の毎時 41 分の後に、Workers の Observability で確かめる。
    - 「レジストリがログインを拒んだ」が出ていれば、ユーザー名か token が違う(その回は匿名で確かめている)。直して 3 から。
    - 「レジストリが回数制限(429)を返した」が docker.io で出続けるなら、報告する。
+
+## GitHub のトークンを付ける
+
+エージェントの最新のリリースは、GitHub の API から取る。GitHub は、匿名の回数(1 時間に 60 回)を IP ごとに数える。Workers の外向きの IP はほかの利用者と共有されるので、こちらの要求が 1 時間に 1 回でも回数制限になることがある。トークンを付けると、トークンの持ち主ごとに数えられる(1 時間に 5,000 回)。
+
+1. GitHub の自分の Settings の Developer settings の Personal access tokens の Fine-grained tokens で、Generate new token を選ぶ。
+   - Expiration: 既定は 30 日と短い。1 年(Custom で選ぶ)を勧める。切れる日を控える。
+   - Repository access: 「Public repositories」(公開リポジトリの読み取りだけ)。
+   - Permissions: 何も足さない。
+   - 作ったときにしか表示されないので、控える。
+2. GitHub の Environment `production` の Secret に、`GH_RELEASES_TOKEN` の名前で足す。
+3. Actions の「Deploy」を Run workflow で動かす。「Deploy」のログの「Secret を n 個書きました」に、`GH_RELEASES_TOKEN` があることを確かめる。
+4. Workers の Observability の、毎時 41 分の Cron のログで確かめる。最後の成功から 6 時間たつまでは取りに行かないので、出ないこともある。
+   - 「GitHub の Release の一覧を取れた(auth: true, ratelimit_limit: 5000)」なら、トークンを付けて取れている。`auth: false` なら、Worker にトークンが渡っていない。
+   - 「agent release: auth: …」なら、GitHub がトークンを拒んだ(期限切れ、削除した、値の誤り)。「token_invalid」なら、値にトークンに使われない文字が入っている(要求は送っていない)。直して 2 から。
+   - 「agent release: rate_limited: …」が続くなら、「GitHub の Release の一覧を取れなかった」のログの `auth` と `ratelimit_limit` を見る。`auth: false` で 60 なら、トークンが渡っていない。

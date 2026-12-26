@@ -7,7 +7,10 @@ import { writeFileSync } from "node:fs";
 const NAMES = ["ACCESS_TEAM_DOMAIN", "ACCESS_AUD", "OPERATOR_EMAILS"];
 // 任意の Secret。組ごとに、全部を設定するか、全部を空にする。空なら渡さない。
 // wrangler は渡さなかった Secret を消さないので、やめるときは docs/deploy.md の手順で消す。
-const OPTIONAL_GROUPS = [["DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"]];
+const OPTIONAL_GROUPS = [
+	["DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"],
+	["GH_RELEASES_TOKEN"],
+];
 
 const value = (n) => (process.env[n] ?? "").trim();
 
