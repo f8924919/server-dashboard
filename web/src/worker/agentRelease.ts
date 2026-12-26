@@ -123,7 +123,23 @@ async function readLimited(res: Response): Promise<string> {
 	return new TextDecoder().decode(all);
 }
 
-async function logFailure(res: Response): Promise<void> {
+// GitHub のトークンに使われる文字だけ。改行など、ヘッダーに入れられない値を送らない。
+const TOKEN_RE = /^[A-Za-z0-9_]{1,255}$/;
+
+/**
+ * 任意の Secret GH_RELEASES_TOKEN を読む。空か空白だけなら匿名(null)。
+ * 形が不正なら失敗にする。匿名で送ると、回数制限の失敗に見えて原因を取り違えるため。値はログに出さない。
+ */
+function readToken(raw: string | undefined): string | null {
+	const token = (raw ?? "").trim();
+	if (token === "") return null;
+	if (!TOKEN_RE.test(token)) {
+		throw new FetchError("token_invalid", "GH_RELEASES_TOKEN の形が不正");
+	}
+	return token;
+}
+
+async function logFailure(res: Response, auth: boolean): Promise<void> {
 	let body = "";
 	try {
 		body = (await readLimited(res)).slice(0, LOG_BODY_CHARS);
@@ -132,7 +148,9 @@ async function logFailure(res: Response): Promise<void> {
 	}
 	console.warn("GitHub の Release の一覧を取れなかった", {
 		status: res.status,
+		auth,
 		body: body.replace(/\p{Cc}+/gu, " "),
+		ratelimit_limit: res.headers.get("x-ratelimit-limit"),
 		ratelimit_remaining: res.headers.get("x-ratelimit-remaining"),
 		ratelimit_reset: res.headers.get("x-ratelimit-reset"),
 		retry_after: res.headers.get("retry-after"),
@@ -141,6 +159,7 @@ async function logFailure(res: Response): Promise<void> {
 
 async function fetchLatest(
 	fetcher: Fetcher,
+	token: string | null,
 ): Promise<{ version: string; publishedAt: string | null } | null> {
 	let res: Response;
 	try {
@@ -150,7 +169,9 @@ async function fetchLatest(
 					accept: "application/vnd.github+json",
 					"x-github-api-version": "2022-11-28",
 					"user-agent": "server-dashboard",
+					...(token === null ? {} : { authorization: `Bearer ${token}` }),
 				},
+				// 転送には従わない。トークンをほかの宛先に送らないためでもある。
 				redirect: "manual",
 				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 			}),
@@ -163,14 +184,16 @@ async function fetchLatest(
 		throw new FetchError("redirect", `HTTP ${res.status}`);
 	}
 	if (res.status !== 200) {
-		await logFailure(res);
+		await logFailure(res, token !== null);
 		const limited =
 			res.status === 429 ||
 			(res.status === 403 &&
 				(res.headers.get("x-ratelimit-remaining") === "0" ||
 					res.headers.has("retry-after")));
+		const refused =
+			token !== null && (res.status === 401 || res.status === 403);
 		throw new FetchError(
-			limited ? "rate_limited" : "http",
+			limited ? "rate_limited" : refused ? "auth" : "http",
 			`HTTP ${res.status}`,
 		);
 	}
@@ -229,6 +252,7 @@ export async function checkAgentRelease(
 	d1: D1Database,
 	fetcher: Fetcher,
 	now: Date,
+	releaseToken?: string,
 ): Promise<{
 	requested: boolean;
 	version: string | null;
@@ -242,7 +266,9 @@ export async function checkAgentRelease(
 	const db = drizzle(d1);
 	let latest: Awaited<ReturnType<typeof fetchLatest>>;
 	try {
-		latest = await fetchLatest(fetcher);
+		const token = readToken(releaseToken);
+		latest = await fetchLatest(fetcher, token);
+		console.log(`agent release: 取れた(auth: ${token !== null})`);
 	} catch (e) {
 		if (!(e instanceof FetchError)) throw e;
 		console.warn(

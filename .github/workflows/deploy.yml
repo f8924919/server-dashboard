@@ -78,6 +78,7 @@ jobs:
           # 任意(docs/deploy.md)。未設定なら空で、Worker に渡さない。
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          GH_RELEASES_TOKEN: ${{ secrets.GH_RELEASES_TOKEN }}
         run: |
           secrets_file="$RUNNER_TEMP/worker-secrets.json"
           trap 'rm -f "$secrets_file"' EXIT

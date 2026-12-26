@@ -268,6 +268,10 @@ export const AGENT_RELEASE_ERRORS = [
 	"network",
 	"too_large",
 	"invalid",
+	/** 付けたトークンを GitHub が拒んだ。 */
+	"auth",
+	/** トークンの形が不正なので、要求を送らなかった。 */
+	"token_invalid",
 ] as const;
 export type AgentReleaseError = (typeof AGENT_RELEASE_ERRORS)[number];
 

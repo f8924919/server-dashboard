@@ -336,6 +336,154 @@ describe("checkAgentRelease", () => {
 	});
 });
 
+describe("GH_RELEASES_TOKEN", () => {
+	const now = new Date("2026-12-26T12:00:00.000Z");
+	const earlier = new Date(now.getTime() - 7 * 3600_000);
+	// 本物に見える形にはしない(secret scanning が反応しないように)。
+	const TOKEN = "dummy_Token_0123";
+	const auth = (r: Request | undefined) => r?.headers.get("authorization");
+
+	/** console に出たものを、すべて文字列にして集める。 */
+	function captureLogs() {
+		const out: string[] = [];
+		const spies = (["log", "info", "warn", "error", "debug"] as const).map(
+			(k) =>
+				vi.spyOn(console, k).mockImplementation((...a: unknown[]) => {
+					out.push(a.map((x) => `${String(x)} ${JSON.stringify(x)}`).join(" "));
+				}),
+		);
+		return {
+			text: () => out.join("\n"),
+			restore: () => {
+				for (const s of spies) s.mockRestore();
+			},
+		};
+	}
+
+	it("前後の空白を除いて付け、使ったことだけをログに出す", async () => {
+		const logs = captureLogs();
+		const gh = github(() => json([rel("agent/v0.1.1")]));
+		const r = await checkAgentRelease(env.DB, gh.fetcher, now, ` ${TOKEN}\n`);
+		logs.restore();
+		expect(r).toEqual({ requested: true, version: "0.1.1", error: null });
+		expect(gh.log.map((q) => [q.url, auth(q)])).toEqual([
+			[RELEASES_URL, `Bearer ${TOKEN}`],
+		]);
+		expect(logs.text()).toContain("auth: true");
+		expect(logs.text()).not.toContain(TOKEN);
+	});
+
+	for (const [name, value] of [
+		["未設定", undefined],
+		["空", ""],
+		["空白だけ", " \n"],
+	] as const) {
+		it(`${name}なら匿名で取る`, async () => {
+			const logs = captureLogs();
+			const gh = github(() => json([rel("agent/v0.1.1")]));
+			await checkAgentRelease(env.DB, gh.fetcher, now, value);
+			logs.restore();
+			expect(gh.log).toHaveLength(1);
+			expect(auth(gh.log[0])).toBeNull();
+			expect(logs.text()).toContain("auth: false");
+		});
+	}
+
+	for (const [name, value] of [
+		["途中の改行", "dummy\nTok_1"],
+		["途中の空白", "dummy Tok_1"],
+		["記号", "dummy:Tok_1"],
+		["ASCII 以外", "dummyTök_1"],
+		["長すぎる", "dummy".repeat(52)],
+	] as const) {
+		it(`形が不正(${name})なら、要求を送らず、前の版を残して失敗を記録する`, async () => {
+			const ok = github(() => json([rel("agent/v0.1.0")]));
+			await checkAgentRelease(env.DB, ok.fetcher, earlier);
+			const logs = captureLogs();
+			const gh = github(() => json([rel("agent/v0.1.1")]));
+			const r = await checkAgentRelease(env.DB, gh.fetcher, now, value);
+			logs.restore();
+			expect(r).toEqual({
+				requested: true,
+				version: "0.1.0",
+				error: "token_invalid",
+			});
+			expect(gh.log).toEqual([]);
+			expect(await row()).toMatchObject({
+				version: "0.1.0",
+				ok_at: earlier.toISOString(),
+				error: "token_invalid",
+			});
+			expect(logs.text()).toContain("GH_RELEASES_TOKEN の形が不正");
+			expect(logs.text()).not.toContain("Tok_1");
+			expect(logs.text()).not.toContain("dummy");
+		});
+	}
+
+	const res = (status: number, headers: Record<string, string> = {}) =>
+		new Response("body", { status, headers });
+	for (const [name, response, withToken, anonymous] of [
+		["401", () => res(401), "auth", "http"],
+		[
+			"403(回数制限でない)",
+			() => res(403, { "x-ratelimit-remaining": "4999" }),
+			"auth",
+			"http",
+		],
+		[
+			"403(回数制限)",
+			() => res(403, { "x-ratelimit-remaining": "0" }),
+			"rate_limited",
+			"rate_limited",
+		],
+		["429", () => res(429), "rate_limited", "rate_limited"],
+		["500", () => res(500), "http", "http"],
+		[
+			"302",
+			() => res(302, { location: "https://example.com/x" }),
+			"redirect",
+			"redirect",
+		],
+	] as const) {
+		it(`${name} は、トークンありで ${withToken}、匿名で ${anonymous}。1 回だけ送る`, async () => {
+			for (const [token, kind] of [
+				[TOKEN, withToken],
+				[undefined, anonymous],
+			] as const) {
+				await env.DB.prepare("DELETE FROM agent_release").run();
+				await checkAgentRelease(
+					env.DB,
+					github(() => json([rel("agent/v0.1.0")])).fetcher,
+					earlier,
+				);
+				const logs = captureLogs();
+				const gh = github(response);
+				const r = await checkAgentRelease(env.DB, gh.fetcher, now, token);
+				logs.restore();
+				expect(r.error).toBe(kind);
+				expect(gh.log).toHaveLength(1);
+				expect(logs.text()).not.toContain(TOKEN);
+				expect(await row()).toMatchObject({
+					version: "0.1.0",
+					ok_at: earlier.toISOString(),
+					error: kind,
+				});
+			}
+		});
+	}
+
+	it("失敗のログに、付けたかどうかと上限の回数を出す", async () => {
+		const logs = captureLogs();
+		const gh = github(() =>
+			res(403, { "x-ratelimit-limit": "5000", "x-ratelimit-remaining": "0" }),
+		);
+		await checkAgentRelease(env.DB, gh.fetcher, now, TOKEN);
+		logs.restore();
+		expect(logs.text()).toContain('"auth":true');
+		expect(logs.text()).toContain('"ratelimit_limit":"5000"');
+	});
+});
+
 describe("toInfo", () => {
 	const now = new Date("2026-12-20T12:00:00.000Z");
 	const base = {
@@ -453,51 +601,37 @@ describe("runHourly の片方が失敗したとき", () => {
 	it("Release の確認が失敗しても、レジストリの確認を動かし、例外を外に出さない", async () => {
 		let imagesRan = false;
 		let tagsAfterImages = false;
-		await runHourly(
-			env.DB,
-			fetcher,
-			now,
-			40,
-			{},
-			{
-				images: async () => {
-					imagesRan = true;
-					return { checked: 0, due: 0, used: 0 };
-				},
-				release: async () => {
-					throw new Error("D1 down");
-				},
-				tags: async () => {
-					tagsAfterImages = imagesRan;
-					return { checked: 0, due: 0, used: 0 };
-				},
+		await runHourly(env.DB, fetcher, now, 40, {}, undefined, {
+			images: async () => {
+				imagesRan = true;
+				return { checked: 0, due: 0, used: 0 };
 			},
-		);
+			release: async () => {
+				throw new Error("D1 down");
+			},
+			tags: async () => {
+				tagsAfterImages = imagesRan;
+				return { checked: 0, due: 0, used: 0 };
+			},
+		});
 		expect(imagesRan).toBe(true);
 		expect(tagsAfterImages).toBe(true);
 	});
 
 	it("レジストリとタグの確認が失敗しても、Release を確かめ、例外を外に出さない(同期的に投げても)", async () => {
 		let releaseRan = false;
-		await runHourly(
-			env.DB,
-			fetcher,
-			now,
-			40,
-			{},
-			{
-				images: () => {
-					throw new Error("boom");
-				},
-				release: async () => {
-					releaseRan = true;
-					return { requested: false, version: null, error: null };
-				},
-				tags: async () => {
-					throw new Error("tags down");
-				},
+		await runHourly(env.DB, fetcher, now, 40, {}, undefined, {
+			images: () => {
+				throw new Error("boom");
 			},
-		);
+			release: async () => {
+				releaseRan = true;
+				return { requested: false, version: null, error: null };
+			},
+			tags: async () => {
+				throw new Error("tags down");
+			},
+		});
 		expect(releaseRan).toBe(true);
 	});
 });
