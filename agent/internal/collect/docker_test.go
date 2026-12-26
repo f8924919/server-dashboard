@@ -3,9 +3,11 @@ package collect
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -186,8 +188,8 @@ func TestDockerHealthAndRestartCount(t *testing.T) {
 				t.Errorf("%s: 空文字の health", it.Name)
 			}
 		}
-		if got != w.health || it.RestartCount != w.restarts {
-			t.Errorf("%s: health=%q restart=%d, want %q %d", it.Name, got, it.RestartCount, w.health, w.restarts)
+		if got != w.health || it.RestartCount == nil || *it.RestartCount != w.restarts || it.Incomplete {
+			t.Errorf("%s: health=%q restart=%d, want %q %d", it.Name, got, *it.RestartCount, w.health, w.restarts)
 		}
 	}
 }
@@ -205,17 +207,155 @@ func TestDockerHTTPError(t *testing.T) {
 	}
 }
 
-func TestDockerInspectErrorFails(t *testing.T) {
+// listed は、GET /containers/json の要素。本物の応答と同じく、名前は / で始まる。
+func listed(id, name, status string) map[string]any {
+	return map[string]any{
+		"Id": id, "Names": []string{"/other/alias", "/" + name}, "Image": "example/" + name + ":1", "ImageID": "sha256:" + id,
+		"State": "running", "Status": status,
+		"Labels": map[string]string{composeProjectLabel: "proj", composeServiceLabel: name},
+		"Ports": []map[string]any{
+			{"IP": "0.0.0.0", "PrivatePort": 80, "PublicPort": 8080, "Type": "tcp"},
+			{"PrivatePort": 443, "Type": "tcp"}, // 公開していない
+		},
+	}
+}
+
+// 1 個の詳細を取れなくても、その名前と状態、ほかのコンテナの全部を送る。
+func TestDockerKeepsListWhenInspectFails(t *testing.T) {
+	fail := func(w http.ResponseWriter) { w.WriteHeader(http.StatusInternalServerError) }
+	broken := func(w http.ResponseWriter) { _, _ = w.Write([]byte("{")) }
+	for name, bad := range map[string]func(http.ResponseWriter){"500": fail, "壊れた応答": broken} {
+		t.Run(name, func(t *testing.T) {
+			var f fakeEngine
+			sock := f.serve(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/containers/json":
+					writeJSON(w, []map[string]any{listed("c1", "web", "Up 2 hours (unhealthy)"), {"Id": "gone"}, listed("c2", "db", "Up 2 hours")})
+				case "/containers/c1/json":
+					bad(w)
+				case "/containers/c2/json":
+					writeJSON(w, inspect("/db", "example/db:1", "sha256:c2", "running", "2026-12-15T01:00:00Z", nil))
+				case "/images/sha256:c2/json":
+					writeJSON(w, map[string]any{"RepoDigests": []string{"example/db@sha256:d"}})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			c, names, err := Docker(context.Background(), sock)
+			if err == nil || !IsPartial(err) || !strings.Contains(err.Error(), "コンテナの詳細 1 件(web)") {
+				t.Fatalf("err = %v", err)
+			}
+			if len(c.Items) != 2 {
+				t.Fatalf("%+v", c.Items)
+			}
+			web, db := c.Items[0], c.Items[1]
+			if web.Name != "web" || web.State != "running" || web.Image != "example/web:1" || web.ImageID != "sha256:c1" ||
+				!web.Incomplete || web.RestartCount != nil || web.StartedAt != nil || web.RepoDigests == nil || len(web.RepoDigests) != 0 ||
+				web.Health == nil || *web.Health != "unhealthy" ||
+				web.ComposeProject == nil || *web.ComposeProject != "proj" || web.ComposeService == nil || *web.ComposeService != "web" {
+				t.Errorf("詳細を取れないコンテナ: %+v", web)
+			}
+			if db.Name != "db" || db.Incomplete || db.RestartCount == nil || len(db.RepoDigests) != 1 || db.StartedAt == nil {
+				t.Errorf("ほかのコンテナ: %+v", db)
+			}
+			if names.byID["c1"] != "web" || names.byPort[endpoint{"tcp", netip.MustParseAddr("0.0.0.0"), 8080}] != "web" || len(names.byPort) != 1 {
+				t.Errorf("names = %+v", names)
+			}
+		})
+	}
+}
+
+// 同じイメージを取れなければ、コンテナの詳細は残し、1 回だけ待つ。
+func TestDockerKeepsDetailsWhenImageFails(t *testing.T) {
 	var f fakeEngine
 	sock := f.serve(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/containers/json":
+			writeJSON(w, []map[string]any{listed("c1", "a", ""), listed("c2", "b", ""), listed("c3", "c", "")})
+		case strings.HasPrefix(r.URL.Path, "/containers/"):
+			writeJSON(w, inspect("/x", "example/x:1", "sha256:same", "running", "2026-12-15T01:00:00Z", nil))
+		default:
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	})
+	c, _, err := Docker(context.Background(), sock)
+	if err == nil || !IsPartial(err) || !strings.Contains(err.Error(), "イメージの詳細 1 件(example/x:1)") || len(c.Items) != 3 {
+		t.Fatalf("%+v, %v", c, err)
+	}
+	for _, it := range c.Items {
+		if !it.Incomplete || it.RestartCount == nil || it.StartedAt == nil || it.RepoDigests == nil {
+			t.Errorf("%+v", it)
+		}
+	}
+	images := 0
+	for _, r := range f.reqs {
+		if strings.HasPrefix(r, "GET /images/") {
+			images++
+		}
+	}
+	if images != 1 {
+		t.Errorf("取れないイメージを %d 回読んだ", images)
+	}
+}
+
+// 応答しないコンテナ 1 個で、後のコンテナの詳細を失わない。
+func TestDockerOneHangingInspect(t *testing.T) {
+	var f fakeEngine
+	release := make(chan struct{})
+	sock := f.serve(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/containers/json":
+			writeJSON(w, []map[string]any{listed("c1", "stuck", "Up 2 hours"), listed("c2", "db", "Up 2 hours")})
+		case "/containers/c1/json":
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		case "/containers/c2/json":
+			writeJSON(w, inspect("/db", "example/db:1", "sha256:c2", "running", "2026-12-15T01:00:00Z", nil))
+		default:
+			writeJSON(w, map[string]any{"RepoDigests": []string{"example/db@sha256:d"}})
+		}
+	})
+	defer close(release)
+	start := time.Now()
+	c, _, err := Docker(context.Background(), sock)
+	if err == nil || !IsPartial(err) || !strings.Contains(err.Error(), "stuck") || !strings.Contains(err.Error(), "締め切り") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(c.Items) != 2 || !c.Items[0].Incomplete || c.Items[1].Incomplete || len(c.Items[1].RepoDigests) != 1 {
+		t.Errorf("%+v", c.Items)
+	}
+	if d := time.Since(start); d > inspectTimeout+3*time.Second {
+		t.Errorf("%v 掛かった", d)
+	}
+}
+
+// 全部が応答しなくても、全体の締め切りで、一覧にある分を全部返す。
+func TestDockerAllInspectsHang(t *testing.T) {
+	var f fakeEngine
+	release := make(chan struct{})
+	const n = 8
+	sock := f.serve(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/containers/json" {
-			writeJSON(w, []map[string]any{{"Id": "c1"}})
+			var l []map[string]any
+			for i := range n {
+				l = append(l, listed(fmt.Sprintf("c%d", i), fmt.Sprintf("n%d", i), "Up 2 hours"))
+			}
+			writeJSON(w, l)
 			return
 		}
-		w.WriteHeader(http.StatusInternalServerError)
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
 	})
-	if _, _, err := Docker(context.Background(), sock); err == nil || !strings.Contains(err.Error(), "コンテナの詳細") {
-		t.Errorf("err = %v", err)
+	defer close(release)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	c, _, err := Docker(ctx, sock)
+	if err == nil || !IsPartial(err) || !strings.Contains(err.Error(), "8 件(n0、n1、n2 など)") || len(c.Items) != n {
+		t.Fatalf("%+v, %v", c, err)
 	}
 }
 

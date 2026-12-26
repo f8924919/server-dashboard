@@ -189,6 +189,7 @@ export function readContainers(
 			// 古いエージェントの行には無い(docs/spec/ingest-api.md)。
 			health: i.health ?? null,
 			restart_count: i.restart_count ?? null,
+			incomplete: i.incomplete ?? false,
 			update: judge(i, row.arch, lookups, now),
 		}))
 		.sort(compareContainers);

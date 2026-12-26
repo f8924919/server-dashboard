@@ -11,7 +11,10 @@ import v011Failures from "../../fixtures/ingest/v1/agent-0.1.1/failures.json";
 import v011Full from "../../fixtures/ingest/v1/agent-0.1.1/full.json";
 import v020Failures from "../../fixtures/ingest/v1/agent-0.2.0/failures.json";
 import v020Full from "../../fixtures/ingest/v1/agent-0.2.0/full.json";
+import v030Failures from "../../fixtures/ingest/v1/agent-0.3.0/failures.json";
+import v030Full from "../../fixtures/ingest/v1/agent-0.3.0/full.json";
 import containersEdge from "../../fixtures/ingest/v1/containers-edge.json";
+import dockerPartial from "../../fixtures/ingest/v1/docker-partial.json";
 import failures from "../../fixtures/ingest/v1/failures.json";
 import full from "../../fixtures/ingest/v1/full.json";
 import hostOnly from "../../fixtures/ingest/v1/host-only.json";
@@ -77,6 +80,9 @@ describe("受け付ける(fixtures)", () => {
 		["agent-0.1.1/failures", v011Failures],
 		["agent-0.2.0/full(listeners が無い)", v020Full],
 		["agent-0.2.0/failures", v020Failures],
+		["agent-0.3.0/full", v030Full],
+		["agent-0.3.0/failures", v030Failures],
+		["docker-partial(詳細を取れないコンテナがある)", dockerPartial],
 		["podman-unsupported", podman],
 		["runtime-none", runtimeNone],
 		[

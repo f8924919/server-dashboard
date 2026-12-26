@@ -21,6 +21,8 @@ import (
 const (
 	// DockerTimeout は、コンテナの収集全体の締め切り。
 	DockerTimeout = 30 * time.Second
+	// inspectTimeout は、inspect 1 回の締め切り。応答しないコンテナ 1 個で、全体の締め切りを使い切らないため。
+	inspectTimeout = 5 * time.Second
 	// DefaultDockerSocket は、設定で docker_socket を省いたときの socket。
 	DefaultDockerSocket = "/var/run/docker.sock"
 	// maxDockerResponse は、Docker Engine API の応答 1 つで読む本文の上限。
@@ -33,6 +35,7 @@ const (
 // Docker は、Docker Engine API(GET だけ)でコンテナの一覧を集める。停止中のコンテナも含む。
 // API の版はパスで固定せず、daemon の版で答えさせる(docs/spec/ingest-api.md)。
 // 2 つ目の戻り値は、待ち受けているポートにコンテナの名前を付けるための対応で、本文には入れない。
+// 詳細を取れないコンテナは、一覧にある分だけを Incomplete を付けて返し、理由を Partial のエラーで返す。
 func Docker(ctx context.Context, socket string) (*payload.Containers, *ContainerNames, error) {
 	ctx, cancel := context.WithTimeout(ctx, DockerTimeout)
 	defer cancel()
@@ -56,9 +59,45 @@ type dockerClient struct {
 	apiVersion string
 }
 
-// dockerList は、GET /containers/json の要素のうち使う項目。
+// dockerList は、GET /containers/json の要素のうち使う項目。ID のほかは、inspect が失敗したときに使う。
 type dockerList struct {
-	ID string `json:"Id"`
+	ID      string            `json:"Id"`
+	Names   []string          `json:"Names"`
+	Image   string            `json:"Image"`
+	ImageID string            `json:"ImageID"`
+	State   string            `json:"State"`
+	Status  string            `json:"Status"`
+	Labels  map[string]string `json:"Labels"`
+	Ports   []struct {
+		IP         string `json:"IP"`
+		PublicPort uint16 `json:"PublicPort"`
+		Type       string `json:"Type"`
+	} `json:"Ports"`
+}
+
+// name は、コンテナの名前。Names には、link の別名(/ほかのコンテナ/別名)が混ざることがある。
+func (l dockerList) name() string {
+	for _, n := range l.Names {
+		if n = strings.TrimPrefix(n, "/"); n != "" && !strings.Contains(n, "/") {
+			return n
+		}
+	}
+	return l.ID[:min(12, len(l.ID))]
+}
+
+// container は、inspect が失敗したコンテナを、一覧にある分だけで作る。
+func (l dockerList) container() payload.Container {
+	c := payload.Container{
+		Name: l.name(), Image: l.Image, ImageID: l.ImageID, RepoDigests: []string{}, State: l.State, Incomplete: true,
+	}
+	// 一覧の health は、「Up 2 hours (unhealthy)」のような文の終わりにだけある。
+	for suffix, v := range map[string]string{"(healthy)": "healthy", "(unhealthy)": "unhealthy", "(health: starting)": "starting"} {
+		if strings.HasSuffix(l.Status, suffix) {
+			c.Health = &v
+		}
+	}
+	setCompose(&c, l.Labels)
+	return c
 }
 
 // dockerInspect は、GET /containers/{id}/json のうち使う項目。
@@ -101,26 +140,30 @@ func (d *dockerClient) collect(ctx context.Context) (*payload.Containers, *Conta
 		return nil, nil, d.wrap("コンテナの一覧", err)
 	}
 	items := make([]payload.Container, 0, len(list))
-	digests := map[string][]string{}
+	digests := map[string][]string{} // nil は、取れなかったイメージ(同じイメージで何度も待たない)
+	var badContainers, badImages failures
 	names := &ContainerNames{byID: map[string]string{}, byPort: map[endpoint]string{}}
 	for _, l := range list {
 		var in dockerInspect
-		err := d.get(ctx, "/containers/"+url.PathEscape(l.ID)+"/json", &in)
+		err := d.inspect(ctx, "/containers/"+url.PathEscape(l.ID)+"/json", &in)
 		if errors.Is(err, errNotFound) {
 			continue // 一覧の後に消えた
 		}
 		if err != nil {
-			return nil, nil, d.wrap("コンテナの詳細", err)
+			badContainers.add(l.name(), err)
+			items = append(items, l.container())
+			names.addListed(l)
+			continue
 		}
 		ds, ok := digests[in.Image]
 		if !ok {
 			var img dockerImage
-			err := d.get(ctx, "/images/"+url.PathEscape(in.Image)+"/json", &img)
+			err := d.inspect(ctx, "/images/"+url.PathEscape(in.Image)+"/json", &img)
 			switch {
 			case errors.Is(err, errNotFound):
 				ds = []string{}
 			case err != nil:
-				return nil, nil, d.wrap("イメージの詳細", err)
+				badImages.add(in.Config.Image, err)
 			default:
 				ds = img.RepoDigests
 				if ds == nil {
@@ -129,10 +172,46 @@ func (d *dockerClient) collect(ctx context.Context) (*payload.Containers, *Conta
 			}
 			digests[in.Image] = ds
 		}
-		items = append(items, toContainer(in, ds))
+		c := toContainer(in, ds)
+		c.Incomplete = ds == nil
+		items = append(items, c)
 		names.add(l.ID, in)
 	}
-	return &payload.Containers{Runtime: "docker", Supported: true, Items: items}, names, nil
+	var partial error
+	for _, f := range []struct {
+		what string
+		failures
+	}{{"コンテナの詳細", badContainers}, {"イメージの詳細", badImages}} {
+		if f.first != nil {
+			partial = joinPartial(partial, Partial(d.wrap(fmt.Sprintf("%s %d 件(%s)", f.what, f.n, f.sample()), f.first)))
+		}
+	}
+	return &payload.Containers{Runtime: "docker", Supported: true, Items: items}, names, partial
+}
+
+// failures は、取れなかったものの数、先頭の数件の名前、最初の理由。
+type failures struct {
+	n     int
+	names []string
+	first error
+}
+
+func (f *failures) add(name string, err error) {
+	f.n++
+	if len(f.names) < 3 {
+		f.names = append(f.names, printable(name))
+	}
+	if f.first == nil {
+		f.first = err
+	}
+}
+
+func (f failures) sample() string {
+	s := strings.Join(f.names, "、")
+	if f.n > len(f.names) {
+		s += " など"
+	}
+	return s
 }
 
 // endpoint は、待ち受けている 1 つのプロトコル、アドレス、ポート。
@@ -166,6 +245,26 @@ func (n *ContainerNames) add(id string, in dockerInspect) {
 	}
 }
 
+// addListed は、inspect が失敗したコンテナを、一覧にある分だけで足す。
+func (n *ContainerNames) addListed(l dockerList) {
+	name := printable(l.name())
+	n.byID[l.ID] = name
+	for _, p := range l.Ports {
+		if addr, err := netip.ParseAddr(p.IP); err == nil && p.PublicPort != 0 {
+			n.byPort[endpoint{p.Type, addr.Unmap(), p.PublicPort}] = name
+		}
+	}
+}
+
+func setCompose(c *payload.Container, labels map[string]string) {
+	if v, ok := labels[composeProjectLabel]; ok {
+		c.ComposeProject = &v
+	}
+	if v, ok := labels[composeServiceLabel]; ok {
+		c.ComposeService = &v
+	}
+}
+
 func toContainer(in dockerInspect, digests []string) payload.Container {
 	c := payload.Container{
 		Name:         strings.TrimPrefix(in.Name, "/"),
@@ -173,7 +272,7 @@ func toContainer(in dockerInspect, digests []string) payload.Container {
 		ImageID:      in.Image,
 		RepoDigests:  append([]string{}, digests...),
 		State:        in.State.Status,
-		RestartCount: in.RestartCount,
+		RestartCount: &in.RestartCount,
 	}
 	// healthcheck の無いコンテナは Health が無いか、Status が none。知らない値も null にする。
 	if h := in.State.Health; h != nil {
@@ -183,18 +282,20 @@ func toContainer(in dockerInspect, digests []string) payload.Container {
 			c.Health = &v
 		}
 	}
-	if v, ok := in.Config.Labels[composeProjectLabel]; ok {
-		c.ComposeProject = &v
-	}
-	if v, ok := in.Config.Labels[composeServiceLabel]; ok {
-		c.ComposeService = &v
-	}
+	setCompose(&c, in.Config.Labels)
 	// 一度も起動していないコンテナは 0001-01-01T00:00:00Z になる。
 	if t, err := time.Parse(time.RFC3339Nano, in.State.StartedAt); err == nil && t.Year() > 1 {
 		s := in.State.StartedAt
 		c.StartedAt = &s
 	}
 	return c
+}
+
+// inspect は、短い締め切りを付けた get。
+func (d *dockerClient) inspect(ctx context.Context, path string, v any) error {
+	ctx, cancel := context.WithTimeout(ctx, inspectTimeout)
+	defer cancel()
+	return d.get(ctx, path, v)
 }
 
 func (d *dockerClient) get(ctx context.Context, path string, v any) error {
@@ -244,7 +345,7 @@ func (d *dockerClient) wrap(what string, err error) error {
 	case errors.Is(err, syscall.ECONNREFUSED):
 		hint = "(Docker が動いているか確かめる)"
 	case errors.Is(err, context.DeadlineExceeded):
-		hint = fmt.Sprintf("(%s の締め切りを過ぎた)", DockerTimeout)
+		hint = "(締め切りまでに応答が無かった)"
 	}
 	api := ""
 	if d.apiVersion != "" {

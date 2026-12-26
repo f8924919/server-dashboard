@@ -212,6 +212,11 @@ describe("判定不能と確認待ち", () => {
 		["対象外のレジストリ", { image: "quay.io/a/b" }, "対象外のレジストリ"],
 		["ローカルでビルド", { repo_digests: [] }, "ローカルでビルド"],
 		[
+			"詳細を取れなかった",
+			{ repo_digests: [], incomplete: true },
+			"詳細を取れなかった",
+		],
+		[
 			"取得元が違う",
 			{ repo_digests: [`ghcr.io/me/nginx@${L}`] },
 			"取得元が違う",

@@ -86,9 +86,10 @@ func sampleContainers() *payload.Containers {
 	proj, svc := "app", "web"
 	started := "2026-12-16T21:04:11.123456789Z"
 	health := "unhealthy"
+	restarts, none := uint64(3), uint64(0)
 	return &payload.Containers{Runtime: "docker", Supported: true, Items: []payload.Container{
-		{Name: "app-web-1", ComposeProject: &proj, ComposeService: &svc, Image: "ghcr.io/example/app:1.4", ImageID: "sha256:aa", RepoDigests: []string{"ghcr.io/example/app@sha256:bb"}, State: "running", StartedAt: &started, Health: &health, RestartCount: 3},
-		{Name: "solo", Image: "busybox", ImageID: "sha256:cc", RepoDigests: []string{}, State: "created"},
+		{Name: "app-web-1", ComposeProject: &proj, ComposeService: &svc, Image: "ghcr.io/example/app:1.4", ImageID: "sha256:aa", RepoDigests: []string{"ghcr.io/example/app@sha256:bb"}, State: "running", StartedAt: &started, Health: &health, RestartCount: &restarts},
+		{Name: "solo", Image: "busybox", ImageID: "sha256:cc", RepoDigests: []string{}, State: "created", RestartCount: &none},
 	}}
 }
 
@@ -139,6 +140,17 @@ func TestPayloadMatchesFixtures(t *testing.T) {
 	})
 }
 
+// partialContainers は、2 つ目の詳細と 3 つ目のイメージを取れなかった一覧。
+func partialContainers() *payload.Containers {
+	c := sampleContainers()
+	bad := c.Items[0]
+	bad.RepoDigests, bad.StartedAt, bad.RestartCount, bad.Incomplete = []string{}, nil, nil, true
+	img := c.Items[1]
+	img.StartedAt, img.Incomplete = c.Items[0].StartedAt, true
+	c.Items = []payload.Container{c.Items[0], bad, img}
+	return c
+}
+
 // docker の一覧と取得失敗が、fixture の containers と同じ形で出ること。
 func TestContainersMatchFixtures(t *testing.T) {
 	cases := []struct {
@@ -147,6 +159,7 @@ func TestContainersMatchFixtures(t *testing.T) {
 		fixture string
 	}{
 		{"一覧", fakeDocker(sampleContainers(), nil), "full.json"},
+		{"一部の失敗", fakeDocker(partialContainers(), collect.Partial(errors.New("1 件"))), "docker-partial.json"},
 		{"取得失敗", fakeDocker(nil, errors.New("permission denied")), "failures.json"},
 	}
 	for _, c := range cases {
@@ -180,6 +193,15 @@ func TestCollectContainersSocket(t *testing.T) {
 }
 
 func TestCollectContainersFailureSendsNullWithReason(t *testing.T) {
+	// 一部の失敗なら、値、名前の対応、理由の 3 つとも返す。
+	part := func(context.Context, string) (*payload.Containers, *collect.ContainerNames, error) {
+		return sampleContainers(), &collect.ContainerNames{}, collect.Partial(errors.New("1 件"))
+	}
+	pf, pn, perrs := collectContainers(context.Background(), config.Config{ContainerRuntime: "docker"}, part)
+	if !pf.Present || pf.Value == nil || pn == nil || len(perrs) != 1 || perrs[0].Source != "docker" {
+		t.Errorf("一部の失敗: %+v %v %+v", pf, pn, perrs)
+	}
+
 	f, _, errs := collectContainers(context.Background(), config.Config{ContainerRuntime: "docker"}, fakeDocker(nil, errors.New("dial unix: permission denied")))
 	if !f.Present || f.Value != nil {
 		t.Errorf("取得失敗なら null: %+v", f)

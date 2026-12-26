@@ -72,6 +72,8 @@ export type ContainerItem = {
 	health: "starting" | "healthy" | "unhealthy" | null;
 	/** 再起動の方針で起動し直した回数。古いエージェントなら null。 */
 	restart_count: number | null;
+	/** エージェントが詳細を取れず、一部の項目が無い。 */
+	incomplete: boolean;
 	update: ContainerUpdate;
 };
 

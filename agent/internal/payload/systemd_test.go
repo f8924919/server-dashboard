@@ -61,7 +61,7 @@ func TestValidateRejectsSystemdAndHealth(t *testing.T) {
 		},
 		"restart_count が大きすぎる": func(p *Payload) {
 			c := okContainer()
-			c.RestartCount = MaxSafeInteger + 1
+			c.RestartCount = ptr(uint64(MaxSafeInteger + 1))
 			setContainers(p, dockerWith([]Container{c}))
 		},
 	}
@@ -78,7 +78,7 @@ func TestValidateRejectsSystemdAndHealth(t *testing.T) {
 	p := valid()
 	c := okContainer()
 	c.Health = ptr("unhealthy")
-	c.RestartCount = MaxSafeInteger
+	c.RestartCount = ptr(uint64(MaxSafeInteger))
 	setContainers(&p, dockerWith([]Container{c}))
 	setSystemd(&p, &Systemd{Failed: []FailedUnit{unit}})
 	if err := Validate(&p); err != nil {
@@ -90,7 +90,7 @@ func TestSanitizeSystemdAndHealth(t *testing.T) {
 	p := valid()
 	c := okContainer()
 	c.Health = ptr("weird")
-	c.RestartCount = MaxSafeInteger + 5
+	c.RestartCount = ptr(uint64(MaxSafeInteger + 5))
 	setContainers(&p, dockerWith([]Container{c}))
 	us := make([]FailedUnit, MaxFailedUnits+20)
 	for i := range us {
@@ -103,8 +103,8 @@ func TestSanitizeSystemdAndHealth(t *testing.T) {
 		t.Fatalf("Sanitize の後も不正: %v", err)
 	}
 	got := p.Containers.Value.Items[0]
-	if got.Health != nil || got.RestartCount != MaxSafeInteger {
-		t.Errorf("health=%v restart=%d", got.Health, got.RestartCount)
+	if got.Health != nil || *got.RestartCount != MaxSafeInteger {
+		t.Errorf("health=%v restart=%d", got.Health, *got.RestartCount)
 	}
 	if n := len(p.Systemd.Value.Failed); n != MaxFailedUnits {
 		t.Errorf("unit = %d", n)

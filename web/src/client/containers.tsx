@@ -7,6 +7,7 @@ import type {
 } from "../shared/api";
 import { isUnhealthy } from "../shared/health";
 import { dateTime, relativeTime } from "./format";
+import { PartialNotice } from "./sectionState";
 
 /** ダッシュボードのカードの 1 行。 */
 export function ContainersLine({
@@ -197,6 +198,11 @@ export function ContainersSection({
 					)}
 				</div>
 			)}
+			<PartialNotice
+				state={state}
+				sources={["docker", "containers"]}
+				errors={errors}
+			/>
 			{data && !data.supported && (
 				<p className={state === "failed" ? "muted faded" : "muted"}>
 					{data.runtime === "podman"

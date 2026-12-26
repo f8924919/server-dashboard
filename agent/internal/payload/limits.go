@@ -257,7 +257,10 @@ func Sanitize(p *Payload) {
 				note("limits", "containers[%d].health が知らない値なので null にした", i)
 				c.Health = nil
 			}
-			c.RestartCount = clampUint(c.RestartCount)
+			if c.RestartCount != nil {
+				v := clampUint(*c.RestartCount)
+				c.RestartCount = &v
+			}
 			if c.RepoDigests == nil {
 				c.RepoDigests = []string{}
 			}
@@ -744,7 +747,7 @@ func Validate(p *Payload) error {
 			if it.Health != nil && !validHealth(*it.Health) {
 				bad("containers[%d].health が未知: %q", i, *it.Health)
 			}
-			if it.RestartCount > MaxSafeInteger {
+			if it.RestartCount != nil && *it.RestartCount > MaxSafeInteger {
 				bad("containers[%d].restart_count が大きすぎる", i)
 			}
 		}

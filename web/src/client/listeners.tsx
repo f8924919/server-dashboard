@@ -9,7 +9,7 @@ import {
 	reachableAddresses,
 	shortUnit,
 } from "../shared/listeners";
-import { SectionState } from "./sectionState";
+import { PartialNotice, SectionState } from "./sectionState";
 
 /** 詳細の待ち受けているポートの欄。 */
 export function ListenersSection({
@@ -20,9 +20,6 @@ export function ListenersSection({
 	errors: CollectError[];
 }) {
 	const { state, data } = listeners;
-	// 取れたのに理由があるのは、UDP だけ読めなかったか、切り詰めたとき。
-	const partial =
-		state === "ok" ? errors.filter((e) => e.source === "listeners") : [];
 	return (
 		<section>
 			<h2>待ち受けているポート</h2>
@@ -32,11 +29,7 @@ export function ListenersSection({
 				errors={errors}
 				notCollected="このエージェントは待ち受けているポートを集めていません"
 			/>
-			{partial.length > 0 && (
-				<div className="banner banner-warning">
-					一部を取得できなかった: {partial.map((e) => e.message).join(" / ")}
-				</div>
-			)}
+			<PartialNotice state={state} sources={["listeners"]} errors={errors} />
 			{data && (
 				<div className={state === "failed" ? "faded" : undefined}>
 					{data.items.length === 0 ? (

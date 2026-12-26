@@ -147,3 +147,12 @@ UPDATE snapshots SET listeners_state = 'failed', listeners_ok_at = strftime('%Y-
   listeners = '{"items":[{"protocol":"tcp","port":22,"addresses":["0.0.0.0","::"],"unit":"sshd.service","container":null}]}',
   errors = json_insert(errors, '$[#]', json('{"source":"listeners","message":"tcp の待ち受けを読めない: address family not supported by protocol"}'))
   WHERE server_id = 'dev-vps';
+
+-- 一部だけ取れなかった状態。dev-ubuntu は、コンテナ 1 個の詳細と、apt の 1 行と、前の wtmp を読めなかった。
+UPDATE snapshots SET
+  containers = json_insert(containers, '$.items[#]', json('{"name":"auth-worker-1","compose_project":"auth","compose_service":"worker","image":"ghcr.io/example/auth:2026.11.0","image_id":"sha256:5555555555555555555555555555555555555555555555555555555555555555","repo_digests":[],"state":"running","started_at":null,"health":"unhealthy","incomplete":true}')),
+  errors = json_insert(errors,
+    '$[#]', json('{"source":"docker","message":"コンテナの詳細 1 件(auth-worker-1)を取れない(/var/run/docker.sock, API 1.56): context deadline exceeded(締め切りまでに応答が無かった)"}'),
+    '$[#]', json('{"source":"apt","message":"apt list の 1 行を読めないので飛ばした: 例の行"}'),
+    '$[#]', json('{"source":"logins","message":"回転した wtmp を読めない: permission denied"}'))
+  WHERE server_id = 'dev-ubuntu';

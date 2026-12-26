@@ -82,6 +82,7 @@ function isContainer(i: unknown): i is Obj & {
 	image_id: string;
 	repo_digests: string[];
 	state: string;
+	incomplete?: boolean;
 } {
 	return (
 		isObj(i) &&
@@ -98,7 +99,8 @@ function isContainer(i: unknown): i is Obj & {
 		(i.health === undefined ||
 			i.health === null ||
 			HEALTH.includes(i.health)) &&
-		(i.restart_count === undefined || isCount(i.restart_count))
+		(i.restart_count === undefined || isCount(i.restart_count)) &&
+		(i.incomplete === undefined || typeof i.incomplete === "boolean")
 	);
 }
 

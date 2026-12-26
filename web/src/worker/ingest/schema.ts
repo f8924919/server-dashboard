@@ -85,6 +85,8 @@ const container = z.object({
 	// 0.1.1 で足した。古いエージェントは送らず、保存済みの行にも無い(読む側で null にそろえる)。
 	health: z.enum(CONTAINER_HEALTH).nullable().optional(),
 	restart_count: bytes.optional(),
+	// 詳細を取れず、一部の項目が無い。0.4.0 で足した。
+	incomplete: z.boolean().optional(),
 });
 
 export const containers = z.discriminatedUnion("runtime", [

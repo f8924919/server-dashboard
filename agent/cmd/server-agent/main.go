@@ -56,7 +56,7 @@ func collectPackages(ctx context.Context, sys collect.System, manager string) (p
 type dockerFunc = func(context.Context, string) (*payload.Containers, *collect.ContainerNames, error)
 
 // collectContainers は、設定に従ってコンテナを集める。podman と none は一覧を集めず、そのことだけを送る。
-// docker で失敗したら、containers を null にして errors に理由を書く。
+// docker で失敗したら、containers を null にして errors に理由を書く。一部の失敗なら、値と理由の両方を返す。
 func collectContainers(ctx context.Context, cfg config.Config, docker dockerFunc) (payload.ContainersField, *collect.ContainerNames, []payload.CollectError) {
 	switch cfg.ContainerRuntime {
 	case "podman", "none":
@@ -68,7 +68,11 @@ func collectContainers(ctx context.Context, cfg config.Config, docker dockerFunc
 	}
 	c, names, err := docker(ctx, socket)
 	if err != nil {
-		return payload.ContainersField{Present: true}, nil, []payload.CollectError{{Source: "docker", Message: err.Error()}}
+		errs := []payload.CollectError{{Source: "docker", Message: err.Error()}}
+		if collect.IsPartial(err) {
+			return payload.ContainersField{Present: true, Value: c}, names, errs
+		}
+		return payload.ContainersField{Present: true}, nil, errs
 	}
 	return payload.ContainersField{Present: true, Value: c}, names, nil
 }

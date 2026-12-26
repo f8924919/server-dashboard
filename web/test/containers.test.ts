@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import old from "../../fixtures/ingest/v1/agent-0.1.0/full.json";
 import edge from "../../fixtures/ingest/v1/containers-edge.json";
+import partial from "../../fixtures/ingest/v1/docker-partial.json";
 import full from "../../fixtures/ingest/v1/full.json";
 import hostOnly from "../../fixtures/ingest/v1/host-only.json";
 import podman from "../../fixtures/ingest/v1/podman-unsupported.json";
@@ -199,6 +200,31 @@ describe("表示", () => {
 			expect([i.health, i.restart_count]).toEqual([null, null]);
 		}
 		expect(c.data?.items.length).toBeGreaterThan(0);
+	});
+
+	it("詳細を取れないコンテナがあっても、一覧の全部を新しい値で出し、ローカルでビルドしたとは言わない", async () => {
+		await ingest("ct-a", structuredClone(full) as Payload);
+		await ingest("ct-a", structuredClone(partial) as Payload);
+		const d = await detail("ct-a");
+		const c = d.containers;
+		expect(c.state).toBe("ok");
+		expect(
+			c.data?.items.map((i) => [
+				i.name,
+				i.state,
+				i.incomplete,
+				i.restart_count,
+				i.update.status,
+				i.update.reason,
+			]),
+		).toEqual([
+			// image がイメージ ID でも、「タグが無い」とは言わない。
+			["app-db-1", "running", true, null, "unknown", "詳細を取れなかった"],
+			["app-web-1", "running", false, 3, "pending", null],
+			["standalone", "running", true, 0, "unknown", "詳細を取れなかった"],
+		]);
+		expect(c.data).toMatchObject({ count: 3, running: 3, unhealthy: 2 });
+		expect(d.errors.map((e) => e.source)).toEqual(["docker"]);
 	});
 
 	it("未知の health は 400", async () => {
