@@ -11,9 +11,18 @@ export const needsCarry = (c: Containers | null | undefined): c is Containers =>
 	c?.items.some(lost) ?? false;
 
 /**
- * digest を取れなかったコンテナに、同じサーバーの前回の値から、同じイメージ(image_id)の digest を引き継ぐ。
- * イメージ ID が同じなら中身も同じなので、前回の digest で更新を判定できる。引き継がないと、詳細を取れない間、
- * 分かっていた更新が画面から消える(docs/spec/ingest-api.md)。状態や health は引き継がない。
+ * 作ったときの参照が、前回と同じか。コンテナの詳細を取れないと(restart_count が無い)、image は一覧の値で、
+ * タグが別のイメージに移っていればイメージ ID になる。
+ */
+const sameRef = (i: Item, previous: Item) =>
+	i.image === previous.image ||
+	(i.restart_count === undefined && i.image === i.image_id);
+
+/**
+ * digest を取れなかったコンテナに、同じサーバーの前回の値の、同じコンテナ(名前、イメージ ID、参照が同じ)から、
+ * digest と参照を引き継ぐ。イメージ ID が同じなら中身も同じなので、前回の digest で更新を判定できる。
+ * 引き継がないと、詳細を取れない間、分かっていた更新が画面から消える(docs/spec/ingest-api.md)。
+ * 状態や health は引き継がない。
  */
 export function carryDigests(
 	now: Containers,
@@ -21,23 +30,17 @@ export function carryDigests(
 ): Containers {
 	const before = parse(previous);
 	if (!before) return now;
-	const digests = new Map<string, string[]>();
-	const images = new Map<string, string>();
 	const key = (i: Item) => JSON.stringify([i.name, i.image_id]);
-	for (const i of before.items) {
-		if (i.repo_digests.length > 0) digests.set(i.image_id, i.repo_digests);
-		images.set(key(i), i.image);
-	}
+	const known = new Map(
+		before.items
+			.filter((i) => i.repo_digests.length > 0)
+			.map((i) => [key(i), i] as const),
+	);
 	const items = now.items.map((i) => {
-		if (!lost(i)) return i;
-		// 一覧の image は、タグが別のイメージに移っていると、イメージ ID になる。作ったときの参照は、前回の値にある。
-		const image =
-			i.image === i.image_id ? (images.get(key(i)) ?? i.image) : i.image;
-		return {
-			...i,
-			image,
-			repo_digests: digests.get(i.image_id) ?? i.repo_digests,
-		};
+		const p = lost(i) ? known.get(key(i)) : undefined;
+		return p && sameRef(i, p)
+			? { ...i, image: p.image, repo_digests: p.repo_digests }
+			: i;
 	});
 	const merged = { ...now, items } as Containers;
 	// 同じ digest を多くのコンテナに写すと、本文の上限を超えて膨らみうる(D1 の 1 行の上限は 2 MB)。

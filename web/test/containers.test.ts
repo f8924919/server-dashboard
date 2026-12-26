@@ -285,7 +285,7 @@ describe("表示", () => {
 			}
 		});
 
-		it("イメージが違えば引き継がない。ほかのサーバーの値も使わない", async () => {
+		it("イメージが違えば引き継がない。ほかのサーバーやコンテナの値も使わない", async () => {
 			await send("ct-a", [good("w", id("a"))]);
 			await send("ct-b", [good("w", id("b"))]);
 			await send("ct-a", [
@@ -294,9 +294,48 @@ describe("表示", () => {
 			]);
 			expect(await items("ct-a")).toEqual([
 				["w", REF, 0, "exited", null, "詳細を取れなかった"],
-				// 名前が違うので、image は引き継がない。
-				["y", id("a"), 1, "exited", null, "タグが無い"],
+				["y", id("a"), 0, "exited", null, "詳細を取れなかった"],
 			]);
+		});
+
+		it("最初から取れていないコンテナに、同じイメージの別のコンテナから引き継いで「タグが無い」と言わない", async () => {
+			for (let i = 0; i < 2; i++) {
+				await send("ct-a", [lost("w", id("a"), id("a")), good("x", id("a"))]);
+				expect((await items("ct-a"))?.[0]).toEqual([
+					"w",
+					id("a"),
+					0,
+					"exited",
+					null,
+					"詳細を取れなかった",
+				]);
+			}
+		});
+
+		it("参照を変えて作り直したコンテナには引き継がない(イメージの詳細だけを取れない)", async () => {
+			// 別のレジストリの同じ中身と、イメージ ID での固定。
+			for (const image of ["lscr.io/ex/app:1", id("a")]) {
+				await send("ct-a", [good("w", id("a"))]);
+				await send("ct-a", [
+					{
+						...good("w", id("a")),
+						image,
+						repo_digests: [],
+						incomplete: true,
+					},
+				]);
+				expect(await items("ct-a")).toEqual([
+					["w", image, 0, "running", 2, "詳細を取れなかった"],
+				]);
+			}
+		});
+
+		it("イメージの詳細だけを取れなければ、digest を引き継ぐ", async () => {
+			await send("ct-a", [good("w", id("a"))]);
+			await send("ct-a", [
+				{ ...good("w", id("a")), repo_digests: [], incomplete: true },
+			]);
+			expect(await items("ct-a")).toEqual([["w", REF, 1, "running", 2, null]]);
 		});
 
 		it("詳細を取れたコンテナの空の digest には、引き継がない", async () => {
@@ -315,7 +354,7 @@ describe("表示", () => {
 			await send("ct-a", [{ ...good("w", id("a")), repo_digests: long }]);
 			await send(
 				"ct-a",
-				Array.from({ length: 100 }, (_, i) => lost(`n${i}`, REF, id("a"))),
+				Array.from({ length: 100 }, () => lost("w", REF, id("a"))),
 			);
 			const got = (await detail("ct-a")).containers.data?.items ?? [];
 			expect(got.length).toBe(100);
