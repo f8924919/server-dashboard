@@ -35,7 +35,7 @@ const (
 // Docker は、Docker Engine API(GET だけ)でコンテナの一覧を集める。停止中のコンテナも含む。
 // API の版はパスで固定せず、daemon の版で答えさせる(docs/spec/ingest-api.md)。
 // 2 つ目の戻り値は、待ち受けているポートにコンテナの名前を付けるための対応で、本文には入れない。
-// 詳細を取れないコンテナは、一覧にある分だけを Incomplete を付けて返し、理由を Partial のエラーで返す。
+// 一部のコンテナの詳細だけを取れなければ、一覧にある分だけを Incomplete を付けて返し、理由を Partial のエラーで返す。
 func Docker(ctx context.Context, socket string) (*payload.Containers, *ContainerNames, error) {
 	ctx, cancel := context.WithTimeout(ctx, DockerTimeout)
 	defer cancel()
@@ -147,6 +147,7 @@ func (d *dockerClient) collect(ctx context.Context) (*payload.Containers, *Conta
 	items := make([]payload.Container, 0, len(list))
 	digests := map[string][]string{} // nil は、取れなかったイメージ(同じイメージで何度も待たない)
 	var badContainers, badImages failures
+	detailed := false // 1 個でも、コンテナの詳細を取れたか
 	names := &ContainerNames{byID: map[string]string{}, byPort: map[endpoint]string{}}
 	for _, l := range list {
 		var in dockerInspect
@@ -163,6 +164,7 @@ func (d *dockerClient) collect(ctx context.Context) (*payload.Containers, *Conta
 			names.addListed(l)
 			continue
 		}
+		detailed = true
 		ds, ok := digests[in.Image]
 		if !ok {
 			var img dockerImage
@@ -187,6 +189,11 @@ func (d *dockerClient) collect(ctx context.Context) (*payload.Containers, *Conta
 		c.Incomplete = ds == nil
 		items = append(items, c)
 		names.add(l.ID, in)
+	}
+	// 1 個も取れなければ、Docker 全体の不調とみて、一覧も送らない。送ると、Worker が前回の digest を失い、
+	// 分かっていた更新が画面から消える。
+	if badContainers.first != nil && !detailed {
+		return nil, nil, d.wrap("コンテナの詳細(1 個も)", badContainers.first)
 	}
 	return &payload.Containers{Runtime: "docker", Supported: true, Items: items}, names, inspectError(badContainers, badImages)
 }
