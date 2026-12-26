@@ -1,6 +1,7 @@
 package payload
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -102,6 +103,42 @@ func TestValidateRejects(t *testing.T) {
 				t.Fatal("拒否されなかった")
 			}
 		})
+	}
+}
+
+// ある項目の大量の失敗で、ほかの項目の理由と、切り詰めの記録が消えないこと。
+func TestSanitizeKeepsOneErrorPerSource(t *testing.T) {
+	p := valid()
+	for i := range 25 {
+		p.Errors = append(p.Errors, CollectError{Source: "disks", Message: fmt.Sprintf("/var/lib/docker/zfs/graph/%d: permission denied", i)})
+	}
+	p.Errors = append(p.Errors, CollectError{Source: "dnf", Message: "理由 1"}, CollectError{Source: "dnf", Message: "理由 2"}, CollectError{Source: "docker", Message: "理由 3"})
+	Sanitize(&p)
+	if err := Validate(&p); err != nil {
+		t.Fatal(err)
+	}
+	count := map[string]int{}
+	first := map[string]string{}
+	for _, e := range p.Errors {
+		if count[e.Source]++; count[e.Source] == 1 {
+			first[e.Source] = e.Message
+		}
+	}
+	if len(p.Errors) != MaxErrors || count["disks"] != 17 || first["dnf"] != "理由 1" || first["docker"] != "理由 3" {
+		t.Errorf("source ごとに最初の 1 件を残す: %v %v", count, first)
+	}
+	if last := p.Errors[MaxErrors-1]; last.Source != "limits" || !strings.Contains(last.Message, "28 件") {
+		t.Errorf("最後は切り詰めの記録: %+v", last)
+	}
+
+	// 上限ちょうどなら切り詰めない。
+	p = valid()
+	for i := range MaxErrors {
+		p.Errors = append(p.Errors, CollectError{Source: fmt.Sprint(i), Message: "x"})
+	}
+	Sanitize(&p)
+	if len(p.Errors) != MaxErrors || p.Errors[MaxErrors-1].Source == "limits" {
+		t.Errorf("20 件は切り詰めない: %d 件、最後 = %+v", len(p.Errors), p.Errors[len(p.Errors)-1])
 	}
 }
 

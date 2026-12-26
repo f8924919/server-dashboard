@@ -102,17 +102,20 @@ Content-Type: application/json
 - `packages`、`containers`、`systemd`、`logins`、`network`、`listeners` は、**省略**と **`null`** を区別する。
   - 省略: そのエージェントが集めない(古い版など)。Worker は、その回の受信を「未収集」として記録する。以前の受信で値があっても、それを最新として扱わない(古い値が今の状態に見えないように)。
   - `null`: 集めようとして失敗した。`errors` に理由を入れる(例: `[{"source": "docker", "message": "permission denied"}]`)。Worker は前回の値を消さず、「取得失敗」として扱う。
-- `errors` は省略できる。`{ "source", "message" }` の配列。エージェントが値を上限に収めるために切り詰めたときも、ここに書く。
+- `errors` は省略できる。`{ "source", "message" }` の配列。エージェントが値を上限に収めるために切り詰めたときも、ここに書く。値の一部だけを集められなかったときは、集められた分を送り、理由をここに書く。
+- エージェントの収集全体に 130 秒の締め切りを設ける。超えたら、まだ集めていない項目を `null` にして、そこまでの値を送る。送信の 30 秒を足しても、systemd の `TimeoutStartSec`(3 分)の中で終わるように。ただし、コマンドそのものがカーネルの中で止まった(割り込めない待ち)ときは、締め切りが効かない。
 - `containers.runtime` は `docker`、`podman`、`none`。エージェントは自動で判定せず、設定の `container_runtime` に従う。
   - `docker`: `supported: true` で一覧を送る。
   - `podman`: MVP では `supported: false`、`items: []`。画面は「未対応」と表示する。
   - `none`: `supported: false`、`items: []`。画面は「コンテナなし」と表示する。
 - `packages.manager` は `apt` か `dnf`。エージェントは自動で判定せず、設定の `package_manager`(`apt`、`dnf`、`none`)に従う。`none` なら `packages` を省略する。
 - エージェントはパッケージ情報を自分では更新しない(`apt update` や `dnf makecache` には root が要るため)。OS の定期更新(Ubuntu の `apt-daily.timer`、dnf 系の `dnf-makecache.timer`)が作ったキャッシュを読むだけ。`checked_at` は、そのキャッシュが最後に更新された時刻。分からなければ `null`。apt では、`apt update` の成功で触られる `/var/lib/apt/periodic/update-success-stamp` の時刻。無ければ `/var/lib/apt/lists/` の Release ファイルの最新の時刻(apt はこれをリポジトリの公開時刻に合わせるので、取得した時刻より古く出る)。dnf では、システムのキャッシュの primary メタデータ(`repodata/*-primary.xml*`)のうち最新の時刻。`dnf-makecache.timer` が確かめて中身に変化が無いとき、進むのは primary の時刻だけで、`repomd.xml` は中身が変わったときしか書き換わらない(AlmaLinux の実機で確かめた)。最新の 1 つだけを見るので、一部のリポジトリだけ取得に失敗し続けても、この時刻には表れない。
-- パッケージの収集全体に 60 秒の締め切りを設ける。超えたら `packages: null` にして、`host` と `resources` は送る(systemd の `TimeoutStartSec` の中で終わるように)。
+- パッケージの収集全体に 60 秒の締め切りを設ける。超えたら `packages: null` にして、`host` と `resources` は送る。
 - `upgradable` の各項目は `{ "name", "current", "candidate", "security" }`。
+  - コマンドの出力に読めない行があれば、その行だけを飛ばして残りを送り、`errors` に書く。1 件も読めなければ `packages: null` にする(「更新なし」に見えないように)。
+  - apt の取り方: `apt list --upgradable --all-versions`。取得元(Suite の名前)は空白を含むことがある。
   - dnf では、`name` に arch を付ける(`glibc.x86_64`)。同じ名前で arch の違うパッケージがあるため。`current` は、入っている版が複数あれば(kernel など)` / ` でつなぐ。入っていない(新しい依存)なら空文字列。
-  - dnf の取り方: `dnf -q -C check-update`(終了コード 100 = 更新あり、0 = 無し)。`-C` で、ネットワークから取り直さずシステムのキャッシュだけを読む(root でない利用者でも、systemd の制限の下で読めることを AlmaLinux 9 の実機で確かめた)。現在の版は `rpm -qa`、セキュリティは `dnf -q -C updateinfo list --security --available` に name.arch が挙がるか(アドバイザリより新しい版が出ていることがあるので、版では比べない)。updateinfo が失敗したら、一覧は送り、`security` を `null` にして `errors` に理由を書く。`security` は、apt では取得元が `-security` のリポジトリか、dnf では `dnf updateinfo` でセキュリティの更新に挙がっているかで決める。判定できなければ `null`。
+  - dnf の取り方: `dnf -q -C check-update`(終了コード 100 = 更新あり、0 = 無し)。`-C` で、ネットワークから取り直さずシステムのキャッシュだけを読む(root でない利用者でも、systemd の制限の下で読めることを AlmaLinux 9 の実機で確かめた)。現在の版は `rpm -qa`、セキュリティは `dnf -q -C updateinfo list --security --available` に name.arch が挙がるか(アドバイザリより新しい版が出ていることがあるので、版では比べない)。updateinfo が失敗したら、一覧は送り、`security` を `null` にして `errors` に理由を書く。`security` は、apt では、入っている版より新しい版のどれかの取得元が `-security` のリポジトリか(セキュリティの版の後に、`-updates` にさらに新しい版が出ていることがあるので、候補の版だけでは決めない)、dnf では `dnf updateinfo` でセキュリティの更新に挙がっているかで決める。判定できなければ `null`。
 - `reboot_required` は、Ubuntu では `/var/run/reboot-required` の有無、dnf の系統では `needs-restarting -r` の結果。単体の `needs-restarting`(dnf-utils)が無ければ、dnf のプラグイン版 `dnf needs-restarting -r`(dnf-plugins-core)を使う。文言を英語に固定するため `LC_ALL=C` で実行する(日本語のロケールでは文言が日本語になる)。`needs-restarting` はエラーのときも終了コード 1 を返すので、終了コードと標準出力の文言(「Reboot is required」/「Reboot should not be necessary」)の両方が合うときだけ `true`/`false` にする。それ以外は `null`。
 - docker のコンテナは、Docker Engine API(既定の socket は `/var/run/docker.sock`、設定の `docker_socket` で変えられる)の GET だけで集める。一覧(`/containers/json?all=1`)、コンテナごとの inspect(`image` は `Config.Image`、`started_at` は `State.StartedAt`)、イメージごとの inspect(`repo_digests` は `RepoDigests`)。停止中のコンテナも含める。「稼働中」は `state` が `running` のものだけを指す(`restarting`、`paused` は含めない)。画面の「稼働 m」と、本文を減らす順で使う。コンテナの収集全体に 30 秒の締め切りを設け、超えたら `containers: null` にする。
 - `health` は、inspect の `State.Health.Status`(`starting`、`healthy`、`unhealthy`)。healthcheck が無い(`State.Health` が無い、または `none`)か、ほかの値なら `null`。`restart_count` は、inspect の最上位の `RestartCount`(0 以上の整数)。Docker が再起動の方針(restart policy)で起動し直した回数で、コンテナを作り直すか、手で起動し直すと 0 に戻る。Docker は unhealthy だけでは再起動しない。どちらも 0.1.1 で足した項目で、古いエージェントは送らない(Worker は省略を「不明」として扱う)。
@@ -137,7 +140,7 @@ Content-Type: application/json
   - `logins`: 直近のログイン 5 件。新しい順。`/var/log/wtmp` のバイナリの記録(amd64 は 1 件 384 バイト、arm64 は 400 バイト)のうち、`USER_PROCESS` のものを後ろから読む。足りなければ、回転した直前の 1 つ(`wtmp.1` か `wtmp-<日付>`。圧縮したものは読まない)も読む。`user`、`tty` は記録のまま、`from` は記録の接続元(無ければ `null`)、`at` は記録の時刻。接続元が `tmux(` で始まる記録(tmux のペイン)は除く(本当のログインが押し出されるため)。時刻が 1970〜9999 年に収まらない記録は、その 1 件だけを捨てる。
     - 端末を開かない ssh(scp、コマンドだけの実行)や、`sudo`、`su` は、この記録に残らないので出ない。記録は root なら消せるので、侵入の検知には頼れない。
     - 設定の `logins` で選ぶ: `full`(既定)、`no_source`(`from` をすべて `null` にし、`from_included` を `false` にする)、`none`(`logins` を省略する)。`no_source` に変えた後も、次に `logins` を集められるまでは、前回の接続元が残る。
-    - `/var/log/wtmp` が無ければ省略する。大きさが 1 件の倍数でないなど、読めなければ `null` と `errors`(`source` は `logins`)。
+    - `/var/log/wtmp` が無ければ省略する。大きさが 1 件の倍数でないなど、読めなければ `null` と `errors`(`source` は `logins`)。回転した直前の 1 つだけが読めなければ、`/var/log/wtmp` の分を送り、`errors` に理由を書く(その分が 0 件なら `null`。「記録なし」に見えないように)。
   - `network`: ネットワークのインターフェース。`/sys/class/net/<名前>/device` があるもの(物理か、VM に割り当てられたもの)と、既定の経路に使われているものだけ。既定の経路は、`/proc/net/route` の宛先とマスクがどちらも 0 の行と、`/proc/net/ipv6_route` の `::/0` の行。どちらも拒否の経路(フラグ `0x0200`)は除く(IPv6 では、カーネルが `lo` に拒否の `::/0` を持つ)。`ipv6_route` が無ければ(IPv6 を切ったサーバー)、IPv6 の既定の経路は無いものとする。16 を超えるなら、既定の経路のものを先に残す。Docker の bridge や veth は含めない。`state` は `operstate`。`addresses` は CIDR の形で、リンクローカルを除く。`rx_*`、`tx_*` は起動からの累計(`statistics/`)で、`uptime_sec` を読んだ直後に読む(後の収集に掛かる時間で、平均がずれないように)。読めなければ `null` と `errors`(`source` は `network`)。
     - IP アドレスを読むには、カーネルに netlink で問い合わせる。そのため unit の `RestrictAddressFamilies` に `AF_NETLINK` を足す。
 - 通信量の平均は Worker が計算する。前回集められた `network` と今回の、累計の差を `uptime_sec` の差で割り、保存する値に添える(`rx_bytes_per_sec`、`tx_bytes_per_sec`)。エラーの増えた数(`errors_delta`。受信と送信の合計)も、同じ 2 回の差。`network` の取得に失敗した回を挟んでも食い違わないように、集めたときの `uptime_sec` を `network` と一緒に保存し、受信時刻は `network` を集めた受信のものを使う。次のどれかなら `null`: 前回の値(同じ名前のインターフェース)が無い、`uptime_sec` が増えていない、`uptime_sec` の差と Worker の受信時刻の差が 60 秒を超えて違う(間に再起動か、VM の巻き戻しがあった)、累計のどれかが減った。payload にこれらの項目があっても使わない。
@@ -147,7 +150,7 @@ Content-Type: application/json
   - `unit`: socket を作った cgroup の番号を、`/sys/fs/cgroup`(cgroup v2)のディレクトリの inode 番号と突き合わせ、パスの最も深い `.service`、`.socket`、`.scope` の名前を採る。コンテナの cgroup(Docker の `docker-<id>.scope` か `<id>`、Podman の `libpod-<id>.scope`)の中なら、その名前を採る。cgroup が既に消えているか、そのような名前が無いか、cgroup v1 なら `null`(不明)。`unit` は socket を**作ったとき**のプロセスのものなので、使っているサービスと違うことがある: socket の受け渡し(`ssh.socket` など)、カーネルの待ち受け(NFS のマウントに伴うものは、マウントしたプロセスの unit か `null`)、Podman の公開ポート(`podman` を動かしたセッションの `session-N.scope` など)。
   - `container`: Docker のコンテナの名前。コンテナの cgroup の番号(ホストのネットワークを使うもの)か、公開しているポート(inspect の `NetworkSettings.Ports`。プロトコル、ポート、アドレスが一致するもの)から決める。Docker は、`docker-proxy` を使わない設定でも、公開しているポートを自分で待ち受けるので、一覧に現れる。inspect だけにあって待ち受けに無いものは足さない(routed のネットワークなど、ホストでは待ち受けていないものがあるため)。コンテナを集めていないか、失敗したら `null`。
   - プロセスの名前と PID は送らない(ほかのユーザーのプロセスの分は、権限を広げないと読めない)。ファイアウォールの設定も見ない。
-- `disks` は、ローカルのブロックデバイスのファイルシステムだけ。NFS などのネットワークのファイルシステムは含めない(相手が止まったときに固まらないため)。
+- `disks` は、ローカルのブロックデバイスのファイルシステムだけ。NFS などのネットワークのファイルシステムは含めない(相手が止まったときに固まらないため)。別のマウントに覆われて、そのパスから見えないものも含めない(容量をパスで読むので、覆った側の値になるため)。
 
 ## 検証(Worker)
 
@@ -174,7 +177,7 @@ Content-Type: application/json
 | `restart_count` | 0 以上の安全な整数 |
 | `auto_updates.mode`、`scope` | `apply`・`download`・`off`、`security`・`all`・`null` |
 
-エージェントは、送る前に同じ制限に収める(件数は切り詰め、文字列は切り、`errors` に書く)。本文全体の 256 KiB にも収める。超えるときは、一覧の後ろを次の順に減らす(`packages` と `containers` の有無と無関係に)。`upgradable` のセキュリティでないもの、停止中のコンテナ、`upgradable` のセキュリティが不明のもの、稼働中のコンテナ、`upgradable` のセキュリティのもの、`listeners.items`、`systemd.failed`。`listeners.items` は、件数を 200 に切り詰めるときも、ほかの機器から届きうるもの(ループバック以外のアドレスを持つもの)を先に、その中では TCP を先に残す。`systemd.failed` は普通は数 KB だが、最悪(100 件、各 256 文字の名前と説明がすべて 6 バイトのエスケープ)では約 300 KB になり、それだけで上限を超えうるので、最後の段で減らす。`containers.items` の件数を 500 に切り詰めるときも、稼働中を先に残す。1 つの項目のために本文全体が拒否され、サーバーが Stale に見え続けることを避けるため。
+エージェントは、送る前に同じ制限に収める(件数は切り詰め、文字列は切り、`errors` に書く)。`errors` を切り詰めるときは、`source` ごとに最初の 1 件を先に残す(ある項目の大量の失敗で、ほかの項目の理由が消えないように)。本文全体の 256 KiB にも収める。超えるときは、一覧の後ろを次の順に減らす(`packages` と `containers` の有無と無関係に)。`upgradable` のセキュリティでないもの、停止中のコンテナ、`upgradable` のセキュリティが不明のもの、稼働中のコンテナ、`upgradable` のセキュリティのもの、`listeners.items`、`systemd.failed`。`listeners.items` は、件数を 200 に切り詰めるときも、ほかの機器から届きうるもの(ループバック以外のアドレスを持つもの)を先に、その中では TCP を先に残す。`systemd.failed` は普通は数 KB だが、最悪(100 件、各 256 文字の名前と説明がすべて 6 バイトのエスケープ)では約 300 KB になり、それだけで上限を超えうるので、最後の段で減らす。`containers.items` の件数を 500 に切り詰めるときも、稼働中を先に残す。1 つの項目のために本文全体が拒否され、サーバーが Stale に見え続けることを避けるため。
 
 ## 応答
 

@@ -176,7 +176,8 @@ echo '{"container_runtime":"none","package_manager":"none"}' > /tmp/agent.json &
 ## 注意
 
 - コンテナの収集は 30 秒で打ち切り、失敗したら `containers` を `null`(取得失敗)として、理由を `errors` に書いて送ります。画面では前回の一覧を薄く出します。
-- NFS、CIFS、FUSE などのネットワークのファイルシステムは、容量を読みません(相手が止まったときに固まらないため)。
+- NFS、CIFS、FUSE などのネットワークのファイルシステムは、容量を読みません(相手が止まったときに固まらないため)。ほかのマウントに覆われて見えないディスクも送りません。
+- ローカルのディスクの容量の読み取りも、5 秒で打ち切ってほかの値を送ります。ただし、カーネルの中で止まった読み取りは `SIGKILL` でも消えないので、止まっている間はプロセスが残り、`server-agent.service` は毎回失敗して、約 9 分ごとに 1 つずつ増えます。`ps` で状態が `D` の `server-agent` が並んでいたら、`systemctl disable --now server-agent.timer` で止め、ディスクを調べてください。残ったプロセスは、読み取りが戻るか再起動すると消えます。
 - 再起動が必要かは、Ubuntu では `/var/run/reboot-required`、dnf の系統では `needs-restarting -r`(無ければ `dnf needs-restarting -r`)を、`LC_ALL=C` で実行して判定します。判定できなければ「不明」(`null`)として送ります。
 - 失敗した systemd の unit は、`LC_ALL=C systemctl list-units --state=failed --all --output=json` で読みます(system bus を通るので、専用ユーザーのままで読めます)。10 秒で打ち切り、失敗したら `systemd` を `null` として理由を `errors` に書きます。`--output=json` は systemd 246 から使えるので、それより古い systemd(例: Ubuntu 20.04、EL8)では毎回「取得失敗」になります。systemd で動いていないサーバーでは送りません。
 - 直近のログインは `/var/log/wtmp`(足りなければ、回転した直前の 1 つ)から読みます。端末を開かない ssh(`scp`、コマンドだけの実行)と `sudo`、`su` は記録に残らないので出ません。tmux のペインの記録は除きます。`wtmp` の無いサーバーでは送りません。OS の更新などでログインの記録が別の仕組みに移り(Ubuntu 26.04 では `last` が標準で入らなくなっているので、24.04 から上げるときは確かめます)、古い `wtmp` だけが残ったサーバーでは、古いログインが出続けます(時刻で見分けます。そのときは `logins` を `none` にします)。root なら記録を消せるので、侵入の検知には使えません。設定を `no_source` に変えても、次にログインを集められるまでは、前に送った接続元がダッシュボードに残ります。

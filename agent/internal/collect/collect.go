@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -30,7 +31,7 @@ type System struct {
 	Proc string
 	// Hostname は、ホスト名を返す。
 	Hostname func() (string, error)
-	// Statfs は、マウントの容量と inode を返す。
+	// Statfs は、マウントの容量と inode を返す。複数の goroutine から同時に呼ばれる。
 	Statfs func(path string) (FSUsage, error)
 	// ClockMaxError は、カーネルの時計の誤差の上限(マイクロ秒)を返す。
 	ClockMaxError func() (int64, error)
@@ -68,7 +69,8 @@ func Real() System {
 const statfsTimeout = 5 * time.Second
 
 // statfsWithin は、f が d までに終わらなければ誤りを返す。
-// 固まった呼び出しは止められないので残るが、エージェントは 1 回で終わるプロセスなので終了とともに消える。
+// 固まった呼び出しは止められない。カーネルの中で割り込めずに待つものは SIGKILL でも消えないので、
+// 送った後もプロセスが残り、起動のたびに 1 つずつ増える(agent/README.md の「注意」)。
 func statfsWithin(d time.Duration, f func(string) (FSUsage, error)) func(string) (FSUsage, error) {
 	return func(path string) (FSUsage, error) {
 		type result struct {
@@ -145,6 +147,9 @@ func FirstLine(s string) string {
 
 const maxStderr = 4096
 
+// CommandWaitDelay は、締め切りで止めたコマンドの出力が閉じるのを待つ時間。
+const CommandWaitDelay = 5 * time.Second
+
 func run(ctx context.Context, name string, args ...string) (Output, error) {
 	var out, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, name, args...)
@@ -152,7 +157,7 @@ func run(ctx context.Context, name string, args ...string) (Output, error) {
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr
 	// 子プロセスが出力を開いたまま残っても、締め切りの後いつまでも待たない。
-	cmd.WaitDelay = 5 * time.Second
+	cmd.WaitDelay = CommandWaitDelay
 	err := cmd.Run()
 	if ctx.Err() != nil {
 		return Output{}, fmt.Errorf("%s が締め切りまでに終わらなかった: %w", name, ctx.Err())
@@ -507,6 +512,7 @@ var localFilesystems = map[string]bool{
 }
 
 type mountEntry struct {
+	id, parent            string
 	device, mount, fstype string
 }
 
@@ -547,9 +553,52 @@ func readMounts(sys System) ([]mountEntry, error) {
 		if len(lf) < 5 || len(rf) < 1 {
 			continue
 		}
-		out = append(out, mountEntry{device: lf[2], mount: unescapeMount(lf[4]), fstype: rf[0]})
+		out = append(out, mountEntry{id: lf[0], parent: lf[1], device: lf[2], mount: unescapeMount(lf[4]), fstype: rf[0]})
 	}
 	return out, sc.Err()
+}
+
+// isUnder は、path が dir か、その下にあるかを返す。
+func isUnder(path, dir string) bool {
+	return dir == "/" || path == dir || strings.HasPrefix(path, dir+"/")
+}
+
+// visible は、マウント先のパスからたどり着けるマウントの id を返す。
+// 同じ場所か親のディレクトリに後から重ねたマウントがあると、下のものは見えず、statfs は上のものの値を返す。
+// カーネルがパスをたどるのと同じように、根から順に、今いるマウントの子のうちパスの途中にあるものへ移る。
+func visible(mounts []mountEntry) map[string]bool {
+	out := map[string]bool{}
+	ids := map[string]bool{}
+	children := map[string][]mountEntry{}
+	for _, m := range mounts {
+		ids[m.id] = true
+		children[m.parent] = append(children[m.parent], m)
+	}
+	root := ""
+	for _, m := range mounts {
+		if m.mount == "/" && (!ids[m.parent] || m.parent == m.id) {
+			root = m.id
+			break
+		}
+	}
+	for _, m := range mounts {
+		cur := root
+		for range mounts { // 親子が輪になっていても終わるように
+			next := mountEntry{}
+			for _, c := range children[cur] {
+				if c.id != cur && isUnder(m.mount, c.mount) && (next.id == "" || len(c.mount) <= len(next.mount)) {
+					next = c
+				}
+			}
+			if next.id == "" {
+				break
+			}
+			cur = next.id
+		}
+		// 根が分からなければ判定できないので、見えるものとして扱う。
+		out[m.id] = root == "" || cur == m.id
+	}
+	return out
 }
 
 func readDisks(sys System) ([]payload.Disk, []payload.CollectError, error) {
@@ -558,9 +607,11 @@ func readDisks(sys System) ([]payload.Disk, []payload.CollectError, error) {
 		return nil, nil, err
 	}
 	// 同じデバイスは、いちばん短いマウント先にまとめる(bind mount などの重複を除く)。
+	// 見えないものは、その前に除く(同じデバイスが別の場所で見えていれば、そちらを残すため)。
+	seen := visible(mounts)
 	byDevice := map[string]mountEntry{}
 	for _, m := range mounts {
-		if !localFilesystems[m.fstype] {
+		if !localFilesystems[m.fstype] || !seen[m.id] {
 			continue
 		}
 		if cur, ok := byDevice[m.device]; !ok || len(m.mount) < len(cur.mount) {
@@ -573,10 +624,26 @@ func readDisks(sys System) ([]payload.Disk, []payload.CollectError, error) {
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].mount < entries[j].mount })
 
+	// 並べて読む。壊れたデバイスに複数のマウントがあっても、締め切りが積み重ならないように。
+	type result struct {
+		usage FSUsage
+		err   error
+	}
+	results := make([]result, len(entries))
+	var wg sync.WaitGroup
+	for i, m := range entries {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i].usage, results[i].err = sys.Statfs(m.mount)
+		}()
+	}
+	wg.Wait()
+
 	disks := []payload.Disk{}
 	var errs []payload.CollectError
-	for _, m := range entries {
-		u, err := sys.Statfs(m.mount)
+	for i, m := range entries {
+		u, err := results[i].usage, results[i].err
 		if err != nil {
 			errs = append(errs, payload.CollectError{Source: "disks", Message: fmt.Sprintf("%s: %v", m.mount, err)})
 			continue

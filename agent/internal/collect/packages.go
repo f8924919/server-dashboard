@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -14,7 +14,6 @@ import (
 )
 
 // PackagesTimeout は、パッケージの収集全体の締め切り。
-// needs-restarting、コンテナ、送信を含めて、systemd の TimeoutStartSec(3 分)の中で終わるように。
 const PackagesTimeout = 60 * time.Second
 
 // Packages は、更新できるパッケージを集める。manager は設定の package_manager(apt か dnf)。
@@ -42,11 +41,8 @@ func commandError(name string, res Output) error {
 
 // --- apt ---
 
-// apt list --upgradable の 1 行: name/suite1,suite2 candidate arch [upgradable from: current]
-var aptLine = regexp.MustCompile(`^([^/\s]+)/(\S+) (\S+) (\S+) \[upgradable from: ([^\]]+)\]`)
-
 func aptPackages(ctx context.Context, sys System) (*payload.Packages, error) {
-	res, err := sys.Run(ctx, "apt", "list", "--upgradable")
+	res, err := sys.Run(ctx, "apt", "list", "--upgradable", "--all-versions")
 	if err != nil {
 		return nil, fmt.Errorf("apt を実行できない: %w", err)
 	}
@@ -54,14 +50,14 @@ func aptPackages(ctx context.Context, sys System) (*payload.Packages, error) {
 		return nil, commandError("apt list --upgradable", res)
 	}
 	ups, err := parseAptList(res.Stdout)
-	if err != nil {
+	if err != nil && !IsPartial(err) {
 		return nil, err
 	}
 	return &payload.Packages{
 		Manager:    "apt",
 		CheckedAt:  aptCheckedAt(sys),
 		Upgradable: ups,
-	}, nil
+	}, err
 }
 
 // aptCheckedAt は、パッケージ情報が最後に更新された時刻。
@@ -88,27 +84,121 @@ func aptCheckedAt(sys System) *string {
 	return &s
 }
 
+// aptVersion は、apt list の 1 行: name/suite1,suite2 version arch [状態]
+type aptVersion struct {
+	name    string
+	suites  []string
+	version string
+	// from は、更新の候補の行だけにある、入っている版([upgradable from: ...])。
+	from string
+}
+
+// parseAptLine は、apt list の 1 行を読む。Suite の名前は空白を含むことがあるので、版と arch は後ろから取る。
+func parseAptLine(line string) (aptVersion, bool) {
+	var v aptVersion
+	if i := strings.LastIndex(line, " ["); i >= 0 && strings.HasSuffix(line, "]") {
+		if from, ok := strings.CutPrefix(line[i+2:len(line)-1], "upgradable from: "); ok {
+			v.from = from
+		}
+		line = line[:i]
+	}
+	name, rest, ok := strings.Cut(line, "/")
+	f := strings.Fields(rest)
+	if !ok || name == "" || strings.ContainsAny(name, " \t") || len(f) < 3 {
+		return v, false
+	}
+	v.name, v.version = name, f[len(f)-2]
+	v.suites = strings.Split(strings.Join(f[:len(f)-2], " "), ",")
+	return v, true
+}
+
+func (v aptVersion) security() bool {
+	return slices.ContainsFunc(v.suites, func(s string) bool { return strings.HasSuffix(s, "-security") })
+}
+
+// parseAptList は、apt list --upgradable --all-versions の出力を読む。
+// パッケージごとに、版の新しい順に並び、空行で区切られる(apt 2.8 で確かめた)。
 func parseAptList(out string) ([]payload.PackageUpdate, error) {
 	ups := []payload.PackageUpdate{}
+	var bad skippedLines
+	var versions []aptVersion // 今のパッケージの版
+	complete := true          // 今のパッケージに、読めない行が無かったか
+	flush := func() {
+		if i := slices.IndexFunc(versions, func(v aptVersion) bool { return v.from != "" }); i >= 0 {
+			c := versions[i]
+			ups = append(ups, payload.PackageUpdate{Name: c.name, Candidate: c.version, Current: c.from, Security: aptSecurity(versions, c.from, complete)})
+		} else if len(versions) > 0 && complete {
+			bad.add(versions[0].name + " の候補の行が無い")
+		}
+		versions, complete = nil, true
+	}
 	for line := range strings.SplitSeq(out, "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "Listing...") {
+		if line == "" {
+			flush()
 			continue
 		}
-		m := aptLine.FindStringSubmatch(line)
-		if m == nil {
-			first, _ := truncateRunes(line, 120)
-			return nil, fmt.Errorf("apt list の行を読めない: %q", first)
+		if strings.HasPrefix(line, "Listing...") {
+			continue
 		}
-		security := false
-		for suite := range strings.SplitSeq(m[2], ",") {
-			if strings.HasSuffix(suite, "-security") {
-				security = true
-			}
+		v, ok := parseAptLine(line)
+		if !ok {
+			bad.add(line)
+			complete = false
+			continue
 		}
-		ups = append(ups, payload.PackageUpdate{Name: m[1], Candidate: m[3], Current: m[5], Security: &security})
+		if len(versions) > 0 && versions[0].name != v.name {
+			flush()
+		}
+		versions = append(versions, v)
 	}
-	return ups, nil
+	flush()
+	return ups, bad.err("apt list", len(ups))
+}
+
+// aptSecurity は、入っている版(current)より新しい版のどれかが -security にあるかを返す。
+// 候補の版だけを見ると、-security の版の後に -updates にさらに新しい版が出たとき、未適用の修正を見落とす。
+// 入っている版の行が無いか、読めない行があって、無いと言い切れなければ nil。
+func aptSecurity(versions []aptVersion, current string, complete bool) *bool {
+	yes, no := true, false
+	installed := slices.IndexFunc(versions, func(v aptVersion) bool { return v.version == current })
+	if installed < 0 {
+		// 候補が -security にあることだけは分かる。
+		if slices.ContainsFunc(versions, func(v aptVersion) bool { return v.from != "" && v.security() }) {
+			return &yes
+		}
+		return nil
+	}
+	if slices.ContainsFunc(versions[:installed], aptVersion.security) {
+		return &yes
+	}
+	if !complete {
+		return nil
+	}
+	return &no
+}
+
+// skippedLines は、読めずに飛ばした行。
+type skippedLines struct {
+	n     int
+	first string
+}
+
+func (s *skippedLines) add(line string) {
+	if s.n++; s.n == 1 {
+		s.first, _ = truncateRunes(strings.TrimSpace(line), 120)
+	}
+}
+
+// err は、飛ばした行があれば誤りを返す。ほかに読めた件数(read)があれば、一部だけの失敗。
+func (s *skippedLines) err(what string, read int) error {
+	switch {
+	case s.n == 0:
+		return nil
+	case read == 0:
+		return fmt.Errorf("%s の行を読めない: %q", what, s.first)
+	}
+	return Partial(fmt.Errorf("%s の %d 行を読めないので飛ばした: %q", what, s.n, s.first))
 }
 
 // --- dnf ---
@@ -127,9 +217,9 @@ func dnfPackages(ctx context.Context, sys System) (*payload.Packages, error) {
 	if res.Code != 0 && res.Code != 100 {
 		return nil, commandError("dnf check-update", res)
 	}
-	ups, err := parseDnfCheckUpdate(res.Stdout)
-	if err != nil {
-		return nil, err
+	ups, lerr := parseDnfCheckUpdate(res.Stdout)
+	if lerr != nil && !IsPartial(lerr) {
+		return nil, lerr
 	}
 	if len(ups) > 0 {
 		installed, err := dnfInstalled(ctx, sys)
@@ -147,10 +237,10 @@ func dnfPackages(ctx context.Context, sys System) (*payload.Packages, error) {
 		}
 		// updateinfo が使えなくても一覧は送る。security は判定できないので null のまま。
 		if serr != nil {
-			return &payload.Packages{Manager: "dnf", CheckedAt: dnfCheckedAt(sys), Upgradable: ups}, &partialError{serr}
+			lerr = joinPartial(lerr, serr)
 		}
 	}
-	return &payload.Packages{Manager: "dnf", CheckedAt: dnfCheckedAt(sys), Upgradable: ups}, nil
+	return &payload.Packages{Manager: "dnf", CheckedAt: dnfCheckedAt(sys), Upgradable: ups}, lerr
 }
 
 // partialError は、一覧は集められたが、一部(security の判定、UDP の待ち受けなど)ができなかったこと。
@@ -162,7 +252,15 @@ func (e *partialError) Unwrap() error { return e.err }
 // Partial は、一部だけの失敗を表す誤りを作る。
 func Partial(err error) error { return &partialError{err} }
 
-// IsPartial は、Packages や Listeners が値と一緒に返した誤りが、一部だけの失敗かを返す。
+// joinPartial は、一部だけの失敗をまとめる。a は nil でもよい。
+func joinPartial(a, b error) error {
+	if a == nil {
+		return Partial(b)
+	}
+	return Partial(fmt.Errorf("%w、%w", a, b))
+}
+
+// IsPartial は、Packages、Listeners、Logins が値と一緒に返した誤りが、一部だけの失敗かを返す。
 func IsPartial(err error) bool {
 	_, ok := err.(*partialError)
 	return ok
@@ -171,6 +269,7 @@ func IsPartial(err error) bool {
 // parseDnfCheckUpdate は、check-update の出力を読む。Name には name.arch を入れる(呼び出し側で直す)。
 func parseDnfCheckUpdate(out string) ([]payload.PackageUpdate, error) {
 	ups := []payload.PackageUpdate{}
+	var bad skippedLines
 	seen := map[string]bool{} // 同じ版が複数のリポジトリから出る(実機で podman が appstream と baseos から出た)
 	var pending string        // 名前が長くて折り返された行
 	for line := range strings.SplitSeq(out, "\n") {
@@ -179,7 +278,12 @@ func parseDnfCheckUpdate(out string) ([]payload.PackageUpdate, error) {
 		}
 		fields := strings.Fields(line)
 		if pending != "" {
-			fields = append([]string{pending}, fields...)
+			// 折り返しの続きは、版とリポジトリの 2 語。違えば、折り返しではなかった(次の行は、次の行として読む)。
+			if len(fields) == 2 {
+				fields = append([]string{pending}, fields...)
+			} else {
+				bad.add(pending)
+			}
 			pending = ""
 		}
 		switch {
@@ -196,17 +300,16 @@ func parseDnfCheckUpdate(out string) ([]payload.PackageUpdate, error) {
 		case strings.HasPrefix(line, "Security:"):
 			continue // 入れたままのセキュリティ更新の知らせ。一覧ではない
 		default:
-			first, _ := truncateRunes(strings.TrimSpace(line), 120)
-			return nil, fmt.Errorf("dnf check-update の行を読めない: %q", first)
+			bad.add(strings.Join(fields, " "))
 		}
 	}
 	if pending != "" {
-		return nil, fmt.Errorf("dnf check-update の最後の行が途中で切れている: %q", pending)
+		bad.add(pending)
 	}
 	for i := range ups {
 		ups[i].Candidate = trimEpoch(ups[i].Candidate)
 	}
-	return ups, nil
+	return ups, bad.err("dnf check-update", len(ups))
 }
 
 // trimEpoch は、epoch が無い(または 0 の)版から "(none):" と "0:" を除く。check-update の表記に合わせる。

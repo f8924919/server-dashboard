@@ -3,6 +3,7 @@ package collect
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,7 +39,7 @@ func TestAptPackages(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sys := System{Root: root, Run: runReturning(t, "apt list --upgradable", Output{Stdout: string(out), Stderr: "WARNING: apt does not have a stable CLI interface."}, nil)}
+	sys := System{Root: root, Run: runReturning(t, "apt list --upgradable --all-versions", Output{Stdout: string(out), Stderr: "WARNING: apt does not have a stable CLI interface."}, nil)}
 	p, err := Packages(context.Background(), sys, "apt")
 	if err != nil {
 		t.Fatal(err)
@@ -47,10 +48,17 @@ func TestAptPackages(t *testing.T) {
 		t.Errorf("manager = %q, checked_at = %v", p.Manager, p.CheckedAt)
 	}
 	want := map[string][3]string{ // name: current, candidate, security
-		"libssl3t64":             {"3.0.13-0ubuntu3.4", "3.0.13-0ubuntu3.5", "true"},
-		"openssl":                {"3.0.13-0ubuntu3.4", "3.0.13-0ubuntu3.5", "true"},
-		"curl":                   {"8.5.0-2ubuntu10.5", "8.5.0-2ubuntu10.6", "false"},
-		"tzdata":                 {"2024a-3ubuntu1.1", "2025b-0ubuntu0.24.04", "false"},
+		"libssl3t64": {"3.0.13-0ubuntu3.4", "3.0.13-0ubuntu3.5", "true"},
+		"openssl":    {"3.0.13-0ubuntu3.4", "3.0.13-0ubuntu3.5", "true"},
+		"curl":       {"8.5.0-2ubuntu10.5", "8.5.0-2ubuntu10.6", "false"},
+		// 入っている版が -security にあっても、新しい版に無ければ、修正は済んでいる(curl、vim-common、tzdata)
+		"tzdata": {"2024a-3ubuntu1.1", "2025b-0ubuntu0.24.04", "false"},
+		// -security の版の後に、-updates にさらに新しい版が出た(実際の noble で見た形)
+		"linux-libc-dev": {"6.8.0-149.149", "6.8.0-163.163", "true"},
+		// 候補より新しい -security の版が、固定されて候補になっていない
+		"pinned": {"1.0-1", "2.0-1", "true"},
+		// Suite の名前に空白がある
+		"vendor-tool":            {"1.0", "2.0", "false"},
 		"vim-common":             {"2:9.1.0016-1ubuntu7.4", "2:9.1.0016-1ubuntu7.5", "false"},
 		"python3-security-tools": {"0.9-1", "1.0-1", "false"}, // 名前に security を含んでも、取得元で決める
 	}
@@ -70,7 +78,7 @@ func TestAptPackages(t *testing.T) {
 }
 
 func TestAptPackagesWithoutStampHasNoCheckedAt(t *testing.T) {
-	sys := System{Root: t.TempDir(), Run: runReturning(t, "apt list --upgradable", Output{Stdout: "Listing...\n"}, nil)}
+	sys := System{Root: t.TempDir(), Run: runReturning(t, "apt list --upgradable --all-versions", Output{Stdout: "Listing...\n"}, nil)}
 	p, err := Packages(context.Background(), sys, "apt")
 	if err != nil {
 		t.Fatal(err)
@@ -93,13 +101,73 @@ func TestAptPackagesFailures(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			sys := System{Root: t.TempDir(), Run: runReturning(t, "apt list --upgradable", c.res, c.err)}
+			sys := System{Root: t.TempDir(), Run: runReturning(t, "apt list --upgradable --all-versions", c.res, c.err)}
 			p, err := Packages(context.Background(), sys, "apt")
 			if p != nil || err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("p = %v, err = %v, want error containing %q", p, err, c.want)
 			}
 		})
 	}
+}
+
+// 読めない行は、その分だけを飛ばす。セキュリティの修正が無いと言い切れなければ、不明にする。
+func TestParseAptListSkipsUnreadableLines(t *testing.T) {
+	const openssl = "openssl/noble-security 3.5 amd64 [upgradable from: 3.4]\nopenssl/now 3.4 amd64 [installed,upgradable to: 3.5]\n"
+	cases := []struct {
+		name, out string
+		want      map[string]string // name: security
+	}{
+		{"知らない形の行", "Listing...\nsomething unexpected\n\n" + openssl, map[string]string{"openssl": "true"}},
+		{"候補の行だけが読めない", "broken\nfoo/now 1 amd64 [installed,upgradable to: 2]\n\n" + openssl, map[string]string{"openssl": "true"}},
+		{"候補のほかの版の行が読めない", "foo/noble-updates 3 amd64 [upgradable from: 1]\nbroken\nfoo/now 1 amd64 [installed,upgradable to: 3]\n\n" + openssl, map[string]string{"foo": "nil", "openssl": "true"}},
+		{"候補の行が無い", "foo/now 1 amd64 [installed]\n\n" + openssl, map[string]string{"openssl": "true"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ups, err := parseAptList(c.out)
+			if err == nil || !IsPartial(err) {
+				t.Errorf("一部だけの失敗を返す: %v", err)
+			}
+			got := map[string]string{}
+			for _, u := range ups {
+				got[u.Name] = securityText(u.Security)
+			}
+			if !maps.Equal(got, c.want) {
+				t.Errorf("= %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// 入っている版の行が無いとき、古い版の -security を「新しい修正」と取り違えない。空行が無くても、パッケージを分ける。
+func TestParseAptListWithoutInstalledLine(t *testing.T) {
+	ups, err := parseAptList("a/noble-updates 3 amd64 [upgradable from: 2]\na/noble-security 1 amd64\nb/noble-security 3 amd64 [upgradable from: 2]\n")
+	if err != nil || len(ups) != 2 {
+		t.Fatalf("= %+v, %v", ups, err)
+	}
+	if a, b := securityText(ups[0].Security), securityText(ups[1].Security); a != "nil" || b != "true" {
+		t.Errorf("a = %s(want nil), b = %s(want true)", a, b)
+	}
+}
+
+func TestParseAptLineSuites(t *testing.T) {
+	for line, want := range map[string]bool{
+		"a/My Vendor-security 2 amd64 [upgradable from: 1]":        true, // 空白を含む名前の終わりまで読む
+		"a/My-security Vendor 2 amd64 [upgradable from: 1]":        false,
+		"a/stable,My Vendor-security,now 2 amd64 [installed,auto]": true,
+	} {
+		v, ok := parseAptLine(line)
+		if !ok || v.version != "2" || v.security() != want {
+			t.Errorf("%q: %+v %v, want security %v", line, v, ok, want)
+		}
+	}
+}
+
+func securityText(b *bool) string {
+	if b == nil {
+		return "nil"
+	}
+	return map[bool]string{true: "true", false: "false"}[*b]
 }
 
 func TestPackagesHasDeadline(t *testing.T) {
@@ -288,6 +356,50 @@ func TestDnfUpdateinfoFailureKeepsListWithUnknownSecurity(t *testing.T) {
 		if u.Security != nil {
 			t.Errorf("%s の security は null のはず", u.Name)
 		}
+	}
+}
+
+// 読めない行があっても、残りは送る。updateinfo も失敗したら、両方の理由を書く。
+func TestDnfUnreadableLineIsSkipped(t *testing.T) {
+	for _, info := range []Output{securityInfo(t), {Code: 1, Stderr: "Error: no cache"}} {
+		sys, _ := fakeDnf(t, 100, info)
+		base := sys.Run
+		sys.Run = func(ctx context.Context, name string, args ...string) (Output, error) {
+			out, err := base(ctx, name, args...)
+			if strings.HasSuffix(strings.Join(args, " "), "check-update") {
+				out.Stdout = "Warning: something odd happened here\n" + out.Stdout
+			}
+			return out, err
+		}
+		p, err := Packages(context.Background(), sys, "dnf")
+		if err == nil || !IsPartial(err) || !strings.Contains(err.Error(), "something odd") {
+			t.Fatalf("err = %v, want 一部だけの失敗", err)
+		}
+		if strings.Contains(err.Error(), "no cache") != (info.Code == 1) {
+			t.Errorf("updateinfo の理由: %v", err)
+		}
+		if p == nil || len(p.Upgradable) != 9 {
+			t.Errorf("残りは返す: %+v", p)
+		}
+	}
+	if ups, err := parseDnfCheckUpdate("Warning: something odd happened here\n"); err == nil || IsPartial(err) {
+		t.Errorf("1 件も読めなければ全体の失敗: %v %v", ups, err)
+	}
+}
+
+// 1 語だけの読めない行を、折り返された名前と取り違えて、次の正しい行まで落とさない。
+func TestDnfLoneTokenDoesNotEatNextLine(t *testing.T) {
+	const rest = "kernel.x86_64 5.1 baseos\nfoo.noarch 1.0 appstream\n"
+	for _, lone := range []string{"https://mirror.example/x\n", "cache.repo\n\n", "verylongname.x86_64\n", "a.repo\nb.repo\n"} {
+		ups, err := parseDnfCheckUpdate(lone + rest)
+		if len(ups) != 2 || ups[0].Name != "kernel.x86_64" || err == nil || !IsPartial(err) {
+			t.Errorf("%q: = %+v, %v", lone, ups, err)
+		}
+	}
+	// 折り返しの後に、読めない 1 語が続く
+	ups, err := parseDnfCheckUpdate("long-name.noarch\n   1.2-3 epel\ncache.repo\n" + rest)
+	if len(ups) != 3 || ups[0].Name != "long-name.noarch" || err == nil {
+		t.Errorf("= %+v, %v", ups, err)
 	}
 }
 

@@ -9,7 +9,7 @@ Type=oneshot
 User=server-agent
 Group=server-agent
 ExecStart=/usr/bin/server-agent -config /etc/server-agent/config.json
-# 締め切りの合計(再起動の判定 30 秒、パッケージ 60 秒、コンテナ 30 秒、systemd 10 秒、自動更新の設定 5 秒、待ち受けているポート 5 秒、送信 30 秒。計 170 秒)より長く。
+# 締め切りの合計(収集全体 130 秒、打ち切ったコマンドの後始末 5 秒、待ち受けているポート 5 秒、送信 30 秒。計 170 秒)より長く。
 TimeoutStartSec=3min
 
 # エージェントは読むだけ。書き込みと権限の昇格を禁じる。
