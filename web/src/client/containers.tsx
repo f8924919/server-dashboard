@@ -6,6 +6,7 @@ import type {
 	ContainerUpdate,
 } from "../shared/api";
 import { isUnhealthy } from "../shared/health";
+import { UPDATE_SOURCES } from "../shared/updates";
 import { dateTime, relativeTime } from "./format";
 import { PartialNotice } from "./sectionState";
 
@@ -200,7 +201,7 @@ export function ContainersSection({
 			)}
 			<PartialNotice
 				state={state}
-				sources={["docker", "containers"]}
+				sources={UPDATE_SOURCES.container}
 				errors={errors}
 			/>
 			{data && !data.supported && (

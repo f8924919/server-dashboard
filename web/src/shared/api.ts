@@ -306,6 +306,12 @@ export type UpdatesResponse = {
 	now: string;
 	/** 絞り込みの選択肢。有効なサーバーすべて(行の無いサーバーも含む)。 */
 	servers: { id: string; display_name: string }[];
+	/** 一部だけ取れなかったもの。一覧に無い更新があるかもしれない。 */
+	partial: {
+		server_id: string;
+		server_name: string;
+		kind: UpdateRow["kind"];
+	}[];
 	items: UpdateRow[];
 };
 

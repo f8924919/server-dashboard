@@ -87,7 +87,7 @@ export function compareServers(a: ServerSummary, b: ServerSummary): number {
 	);
 }
 
-function parseArray<T>(json: string): T[] {
+export function parseArray<T>(json: string): T[] {
 	try {
 		const v: unknown = JSON.parse(json);
 		return Array.isArray(v) ? (v as T[]) : [];

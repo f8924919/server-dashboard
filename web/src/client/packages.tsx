@@ -3,6 +3,7 @@ import type {
 	PackagesDetail,
 	PackagesSummary,
 } from "../shared/api";
+import { UPDATE_SOURCES } from "../shared/updates";
 import { dateTime, relativeTime } from "./format";
 import { PartialNotice } from "./sectionState";
 
@@ -110,7 +111,7 @@ export function PackagesSection({
 			)}
 			<PartialNotice
 				state={state}
-				sources={["apt", "dnf", "packages"]}
+				sources={UPDATE_SOURCES.package}
 				errors={errors}
 			/>
 			{data && (
