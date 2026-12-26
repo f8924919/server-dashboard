@@ -437,3 +437,17 @@ func TestStatfsWithinTimesOut(t *testing.T) {
 		t.Errorf("= %+v %v", u, err)
 	}
 }
+
+// 締め切りで止めたコマンドの子が、出力を開いたまま残っても、CommandWaitDelay の後には戻る。
+func TestRunDoesNotWaitForOrphans(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := run(ctx, "sh", "-c", "sleep 15 & wait")
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v", err)
+	}
+	if d := time.Since(start); d > CommandWaitDelay+3*time.Second {
+		t.Errorf("%v 掛かった", d)
+	}
+}
