@@ -30,7 +30,7 @@ func main() {
 		return
 	}
 	log.SetFlags(0)
-	if err := run(context.Background(), *configPath, *dryRun); err != nil {
+	if err := run(context.Background(), realDeps(), *configPath, *dryRun); err != nil {
 		log.Printf("server-agent: %v", err)
 		os.Exit(1)
 	}
@@ -107,6 +107,9 @@ func collectLogins(sys collect.System, setting string) (payload.LoginsField, []p
 	if errors.Is(err, collect.ErrNoWtmp) {
 		return payload.LoginsField{}, nil
 	}
+	if err != nil && collect.IsPartial(err) {
+		return payload.LoginsField{Present: true, Value: lg}, []payload.CollectError{{Source: "logins", Message: err.Error()}}
+	}
 	if err != nil {
 		return payload.LoginsField{Present: true}, []payload.CollectError{{Source: "logins", Message: err.Error()}}
 	}
@@ -154,15 +157,34 @@ func build(r collect.Result, s sections, now time.Time) payload.Payload {
 	return p
 }
 
-func run(ctx context.Context, configPath string, dryRun bool) error {
-	cfg, err := config.Load(configPath, !dryRun)
-	if err != nil {
-		return err
+// collectTimeout は、収集全体の締め切り。後始末と送信を足しても、systemd の TimeoutStartSec の中で終わるように。
+const collectTimeout = 130 * time.Second
+
+// deps は、run が使う外部のもの。テストで差し替える。
+type deps struct {
+	sys     collect.System
+	docker  dockerFunc
+	timeout time.Duration
+	post    func(ctx context.Context, cfg config.Config, body []byte) (send.Response, error)
+}
+
+func realDeps() deps {
+	return deps{
+		sys:     collect.Real(),
+		docker:  collect.Docker,
+		timeout: collectTimeout,
+		post: func(ctx context.Context, cfg config.Config, body []byte) (send.Response, error) {
+			return send.Post(ctx, send.NewClient(), cfg.Endpoint, cfg.ClientID, cfg.ClientSecret, body)
+		},
 	}
-	sys := collect.Real()
+}
+
+// gather は、すべての項目を集めて payload を作る。ctx の締め切りを過ぎた後の項目は、取得失敗になる。
+func gather(ctx context.Context, d deps, cfg config.Config) (payload.Payload, error) {
+	sys := d.sys
 	r, err := collect.Collect(ctx, sys)
 	if err != nil {
-		return err
+		return payload.Payload{}, err
 	}
 	var s sections
 	var errs []payload.CollectError
@@ -171,7 +193,7 @@ func run(ctx context.Context, configPath string, dryRun bool) error {
 	s.packages, errs = collectPackages(ctx, sys, cfg.PackageManager)
 	r.Errors = append(r.Errors, errs...)
 	var names *collect.ContainerNames
-	s.containers, names, errs = collectContainers(ctx, cfg, collect.Docker)
+	s.containers, names, errs = collectContainers(ctx, cfg, d.docker)
 	r.Errors = append(r.Errors, errs...)
 	s.listeners, errs = collectListeners(sys, names)
 	r.Errors = append(r.Errors, errs...)
@@ -179,7 +201,20 @@ func run(ctx context.Context, configPath string, dryRun bool) error {
 	r.Errors = append(r.Errors, errs...)
 	s.logins, errs = collectLogins(sys, cfg.Logins)
 	r.Errors = append(r.Errors, errs...)
-	p := build(r, s, time.Now())
+	return build(r, s, time.Now()), nil
+}
+
+func run(ctx context.Context, d deps, configPath string, dryRun bool) error {
+	cfg, err := config.Load(configPath, !dryRun)
+	if err != nil {
+		return err
+	}
+	cctx, cancel := context.WithTimeout(ctx, d.timeout)
+	defer cancel()
+	p, err := gather(cctx, d, cfg)
+	if err != nil {
+		return err
+	}
 	if err := payload.Validate(&p); err != nil {
 		return fmt.Errorf("送る前の確認に失敗: %w", err)
 	}
@@ -194,7 +229,8 @@ func run(ctx context.Context, configPath string, dryRun bool) error {
 	if err != nil {
 		return err
 	}
-	res, err := send.Post(ctx, send.NewClient(), cfg.Endpoint, cfg.ClientID, cfg.ClientSecret, body)
+	// 収集の締め切り(cctx)は送信に掛けない。集めた分を必ず送るため。
+	res, err := d.post(ctx, cfg, body)
 	if err != nil {
 		return err
 	}

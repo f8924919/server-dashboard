@@ -39,6 +39,12 @@ check(isinstance(p["host"]["clock_synced"], bool), "clock_synced が分からな
 check(p["host"]["auto_updates"]["mode"] in ("apply", "download", "off"), "mode が違う")
 check(p["resources"]["swap_total_bytes"] is not None, "スワップが分からない")
 check(any(d["inodes_total"] for d in p["resources"]["disks"]), "inode が無い")
+# unit の制限は、マウントを重ねて組み直す。見えないマウントを除く処理が、本物のディスクまで落としていないこと。
+local = {"ext2", "ext3", "ext4", "xfs", "btrfs", "vfat"}
+mounts = subprocess.run(["findmnt", "-J", "-l", "-o", "TARGET,FSTYPE,MAJ:MIN"], check=True, capture_output=True, text=True)
+devices = {m["maj:min"] for m in json.loads(mounts.stdout)["filesystems"] if m["fstype"] in local}
+sent = [d["mount"] for d in p["resources"]["disks"]]
+check("/" in sent and len(sent) == len(devices), f"disks が {len(sent)} 件、ローカルのデバイスは {len(devices)} 個")
 check(("logins" in p) == os.path.exists("/var/log/wtmp"), "logins の有無が違う")
 
 # 待ち受け(systemd-test.sh と listen.py が用意したもの)。値は試し用のものだけを出す。

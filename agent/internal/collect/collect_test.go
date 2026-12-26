@@ -11,7 +11,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -44,12 +46,16 @@ func fakeSystem(t *testing.T, name string) (System, *[]string) {
 	}
 	proc := filepath.Join(dir, "proc")
 	var statfsCalls []string
+	var mu sync.Mutex // statfs は並べて呼ばれる
 	sys := System{
 		Root:     dir,
 		Proc:     proc,
 		Hostname: func() (string, error) { return "test-host", nil },
 		Statfs: func(path string) (FSUsage, error) {
+			mu.Lock()
+			defer mu.Unlock()
 			statfsCalls = append(statfsCalls, path)
+			sort.Strings(statfsCalls)
 			if path == "/boot" {
 				// vfat などは inode の総数が 0。
 				return FSUsage{TotalBytes: 1000, UsedBytes: 250}, nil
@@ -240,6 +246,58 @@ func TestStatfsErrorIsRecorded(t *testing.T) {
 	}
 	if len(r.Errors) != 1 || r.Errors[0].Source != "disks" || !strings.Contains(r.Errors[0].Message, "/boot") {
 		t.Errorf("errors = %+v", r.Errors)
+	}
+}
+
+// 覆われて見えないディスクは送らない。覆った側の容量になり、上が NFS なら読まないはずの所を読むため。
+func TestHiddenMountsAreSkipped(t *testing.T) {
+	const root = "20 1 253:0 / / rw - xfs /dev/root rw\n"
+	cases := []struct {
+		name, mounts string
+		want         []string
+	}{
+		{"同じ場所にローカルのディスクを重ねた", "30 20 8:1 / /srv/m rw - ext4 /dev/sdb1 rw\n31 30 8:2 / /srv/m rw - ext4 /dev/sdc1 rw\n", []string{"/", "/srv/m"}},
+		{"上が NFS", "30 20 8:1 / /home rw - xfs /dev/sdb1 rw\n31 30 0:50 / /home rw - nfs4 host:/home rw\n", []string{"/"}},
+		{"上が tmpfs", "30 20 8:1 / /srv/m rw - ext4 /dev/sdb1 rw\n31 30 0:51 / /srv/m rw - tmpfs tmpfs rw\n", []string{"/"}},
+		{"親のディレクトリを覆った", "30 20 8:1 / /srv/m/sub rw - ext4 /dev/sdb1 rw\n31 20 0:51 / /srv/m rw - tmpfs tmpfs rw\n", []string{"/"}},
+		{"覆った中に、同じ場所でマウントし直した", "30 20 8:1 / /srv/m/sub rw - ext4 /dev/sdb1 rw\n31 20 0:51 / /srv/m rw - tmpfs tmpfs rw\n32 31 8:2 / /srv/m/sub rw - ext4 /dev/sdc1 rw\n", []string{"/", "/srv/m/sub"}},
+		{"隠れたデバイスが、別の場所で見えている", "30 20 8:1 / /a rw - ext4 /dev/sdb1 rw\n31 30 0:51 / /a rw - tmpfs tmpfs rw\n32 20 8:1 / /longer rw - ext4 /dev/sdb1 rw\n", []string{"/", "/longer"}},
+		// systemd の ProtectHome=read-only は、/home を自分自身の上に読み取り専用で重ねる
+		{"自分自身を重ねた", "30 20 8:1 / /home rw - ext4 /dev/sdb1 rw\n31 30 8:1 / /home ro - ext4 /dev/sdb1 rw\n", []string{"/", "/home"}},
+		{"名前の頭が同じだけの場所", "30 20 8:1 / /data2 rw - ext4 /dev/sdb1 rw\n31 20 0:51 / /data rw - tmpfs tmpfs rw\n", []string{"/", "/data2"}},
+		{"入れ子", "30 20 8:1 / /srv rw - ext4 /dev/sdb1 rw\n31 30 8:2 / /srv/m rw - ext4 /dev/sdc1 rw\n", []string{"/", "/srv", "/srv/m"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			sys, calls := fakeSystem(t, "alma")
+			if err := os.WriteFile(filepath.Join(sys.Proc, "self/mountinfo"), []byte(root+c.mounts), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			disks, errs, err := readDisks(sys)
+			if err != nil || errs != nil {
+				t.Fatal(err, errs)
+			}
+			got := []string{}
+			for _, d := range disks {
+				got = append(got, d.Mount)
+			}
+			if !reflect.DeepEqual(got, c.want) || !reflect.DeepEqual(*calls, c.want) {
+				t.Errorf("disks = %v, statfs = %v, want %v", got, *calls, c.want)
+			}
+		})
+	}
+}
+
+// 根のマウントが重なっていても、根が見つからなくても、ディスクを黙って落とさない。
+func TestVisibleRoot(t *testing.T) {
+	m := func(id, parent, mount string) mountEntry { return mountEntry{id: id, parent: parent, mount: mount} }
+	got := visible([]mountEntry{m("1", "1", "/"), m("2", "1", "/"), m("3", "2", "/boot")})
+	if want := map[string]bool{"1": false, "2": true, "3": true}; !reflect.DeepEqual(got, want) {
+		t.Errorf("根に重ねた: %v, want %v", got, want)
+	}
+	got = visible([]mountEntry{m("5", "4", "/srv"), m("6", "5", "/srv/m")})
+	if !got["5"] || !got["6"] {
+		t.Errorf("根が無ければ、見えるものとして扱う: %v", got)
 	}
 }
 

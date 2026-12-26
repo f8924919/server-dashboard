@@ -47,6 +47,7 @@ var utmpLayouts = map[string]utmpLayout{
 var rotatedWtmp = regexp.MustCompile(`^wtmp(\.1|-\d{8})$`)
 
 // Logins は、直近のログインを新しい順に返す。withSource が false なら接続元を入れない。
+// 回転した直前の wtmp だけが読めなければ、今の wtmp の分と、一部だけの失敗(IsPartial)を返す。
 func Logins(sys System, withSource bool) (*payload.Logins, error) {
 	layout, ok := utmpLayouts[sys.Arch]
 	if !ok {
@@ -60,25 +61,32 @@ func Logins(sys System, withSource bool) (*payload.Logins, error) {
 	if err != nil {
 		return nil, err
 	}
+	var partial error
 	if len(items) < payload.MaxLogins {
-		prev, err := previousWtmp(dir)
+		more, err := readPreviousWtmp(dir, layout, payload.MaxLogins-len(items))
 		if err != nil {
-			return nil, err
-		}
-		if prev != "" {
-			more, err := readWtmp(prev, layout, payload.MaxLogins-len(items))
-			if err != nil {
-				return nil, err
+			if len(items) == 0 {
+				return nil, err // 空の一覧を送ると「記録なし」に見える
 			}
-			items = append(items, more...)
+			partial = Partial(fmt.Errorf("回転した wtmp を読めない: %w", err))
 		}
+		items = append(items, more...)
 	}
 	if !withSource {
 		for i := range items {
 			items[i].From = nil
 		}
 	}
-	return &payload.Logins{FromIncluded: withSource, Items: items}, nil
+	return &payload.Logins{FromIncluded: withSource, Items: items}, partial
+}
+
+// readPreviousWtmp は、回転した直前の wtmp から読む。無ければ nil。
+func readPreviousWtmp(dir string, layout utmpLayout, limit int) ([]payload.Login, error) {
+	prev, err := previousWtmp(dir)
+	if err != nil || prev == "" {
+		return nil, err
+	}
+	return readWtmp(prev, layout, limit)
 }
 
 // previousWtmp は、回転した wtmp のうち、いちばん新しいもの。無ければ空文字列。

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -294,6 +295,59 @@ func TestLoginsReadsPreviousFile(t *testing.T) {
 	l, err := Logins(sys, true)
 	if err != nil || users(l) != "new,p4,p3,p2,p1" {
 		t.Errorf("= %+v %v", l, err)
+	}
+}
+
+// 回転した前の分が壊れていても、読めた今の分は返す。
+func TestLoginsKeepsCurrentWhenPreviousIsBroken(t *testing.T) {
+	cases := map[string]func(t *testing.T, path string){
+		"大きさが合わない": func(t *testing.T, path string) {
+			if err := os.WriteFile(path, make([]byte, 384*2-100), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"読む権限が無い": func(t *testing.T, path string) {
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限に関わらず読める")
+			}
+			if err := os.WriteFile(path, make([]byte, 384), 0); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, breakPrev := range cases {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "var/log")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			rec := make([]byte, 384)
+			rec[0] = 7
+			copy(rec[44:], "alice")
+			copy(rec[76:], "192.0.2.10")
+			sys := System{Root: root, Arch: "amd64"}
+			write := func(b []byte) {
+				if err := os.WriteFile(filepath.Join(dir, "wtmp"), b, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			breakPrev(t, filepath.Join(dir, "wtmp.1"))
+
+			write(slices.Concat(rec, rec))
+			lg, err := Logins(sys, false)
+			if lg == nil || len(lg.Items) != 2 || err == nil || !IsPartial(err) || !strings.Contains(err.Error(), "wtmp.1") {
+				t.Fatalf("今の 2 件と、一部だけの失敗を返す: %+v, %v", lg, err)
+			}
+			if lg.Items[0].From != nil {
+				t.Error("一部だけの失敗でも、接続元は設定に従って除く")
+			}
+
+			write(nil)
+			if lg, err := Logins(sys, false); lg != nil || err == nil || IsPartial(err) {
+				t.Errorf("今の分が 0 件なら、「記録なし」に見えないよう全体の失敗にする: %+v, %v", lg, err)
+			}
+		})
 	}
 }
 

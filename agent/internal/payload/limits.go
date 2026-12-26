@@ -323,15 +323,40 @@ func Sanitize(p *Payload) {
 		fitBody(p, pk, ct, ls, sd, size, note)
 	}
 
-	all := append(p.Errors, notes...)
-	if len(all) > MaxErrors {
-		all = append(all[:MaxErrors-1], CollectError{Source: "limits", Message: fmt.Sprintf("errors が %d 件あったので切り詰めた", len(all))})
-	}
+	all := capErrors(append(p.Errors, notes...))
 	for i := range all {
 		all[i].Source, _ = truncate(all[i].Source, MaxErrorSource)
 		all[i].Message, _ = truncate(all[i].Message, MaxErrorMessage)
 	}
 	p.Errors = all
+}
+
+// capErrors は、errors を上限の件数に収める。source ごとに最初の 1 件を先に残し、残りを前から埋める。
+// 読めないマウントが多いときなどに、ほかの項目が null の理由まで消えないように。
+func capErrors(all []CollectError) []CollectError {
+	if len(all) <= MaxErrors {
+		return all
+	}
+	keep := make([]bool, len(all))
+	left := MaxErrors - 1 // 最後の 1 件は、切り詰めたことの記録
+	seen := map[string]bool{}
+	for i, e := range all {
+		if left > 0 && !seen[e.Source] {
+			seen[e.Source], keep[i] = true, true
+			left--
+		}
+	}
+	out := make([]CollectError, 0, MaxErrors)
+	for i, e := range all {
+		if !keep[i] && left > 0 {
+			keep[i] = true
+			left--
+		}
+		if keep[i] {
+			out = append(out, e)
+		}
+	}
+	return append(out, CollectError{Source: "limits", Message: fmt.Sprintf("errors が %d 件あったので切り詰めた", len(all))})
 }
 
 // validListeners は、Worker が受け付けない項目を捨てる。1 件のために本文全体が拒否されないようにするため。
