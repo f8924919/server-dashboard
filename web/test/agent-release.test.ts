@@ -362,14 +362,16 @@ describe("GH_RELEASES_TOKEN", () => {
 
 	it("前後の空白を除いて付け、使ったことだけをログに出す", async () => {
 		const logs = captureLogs();
-		const gh = github(() => json([rel("agent/v0.1.1")]));
+		const gh = github(() =>
+			json([rel("agent/v0.1.1")], { headers: { "x-ratelimit-limit": "5000" } }),
+		);
 		const r = await checkAgentRelease(env.DB, gh.fetcher, now, ` ${TOKEN}\n`);
 		logs.restore();
 		expect(r).toEqual({ requested: true, version: "0.1.1", error: null });
-		expect(gh.log.map((q) => [q.url, auth(q)])).toEqual([
-			[RELEASES_URL, `Bearer ${TOKEN}`],
+		expect(gh.log.map((q) => [q.url, auth(q), q.redirect])).toEqual([
+			[RELEASES_URL, `Bearer ${TOKEN}`, "manual"],
 		]);
-		expect(logs.text()).toContain("auth: true");
+		expect(logs.text()).toContain("auth: true, ratelimit_limit: 5000");
 		expect(logs.text()).not.toContain(TOKEN);
 	});
 
@@ -436,6 +438,16 @@ describe("GH_RELEASES_TOKEN", () => {
 			"rate_limited",
 			"rate_limited",
 		],
+		[
+			"403(二次の回数制限。ヘッダー無し)",
+			() =>
+				json(
+					{ message: "You have exceeded a secondary rate limit." },
+					{ status: 403 },
+				),
+			"rate_limited",
+			"rate_limited",
+		],
 		["429", () => res(429), "rate_limited", "rate_limited"],
 		["500", () => res(500), "http", "http"],
 		[
@@ -472,16 +484,21 @@ describe("GH_RELEASES_TOKEN", () => {
 		});
 	}
 
-	it("失敗のログに、付けたかどうかと上限の回数を出す", async () => {
-		const logs = captureLogs();
-		const gh = github(() =>
-			res(403, { "x-ratelimit-limit": "5000", "x-ratelimit-remaining": "0" }),
-		);
-		await checkAgentRelease(env.DB, gh.fetcher, now, TOKEN);
-		logs.restore();
-		expect(logs.text()).toContain('"auth":true');
-		expect(logs.text()).toContain('"ratelimit_limit":"5000"');
-	});
+	for (const [token, auth, limit] of [
+		[TOKEN, true, "5000"],
+		[undefined, false, "60"],
+	] as const) {
+		it(`失敗のログに、付けたかどうか(${auth})と上限の回数を出す`, async () => {
+			const logs = captureLogs();
+			const gh = github(() =>
+				res(403, { "x-ratelimit-limit": limit, "x-ratelimit-remaining": "0" }),
+			);
+			await checkAgentRelease(env.DB, gh.fetcher, now, token);
+			logs.restore();
+			expect(logs.text()).toContain(`"auth":${auth}`);
+			expect(logs.text()).toContain(`"ratelimit_limit":"${limit}"`);
+		});
+	}
 });
 
 describe("toInfo", () => {

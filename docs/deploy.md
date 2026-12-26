@@ -128,7 +128,7 @@ Workers の無料プランの CPU の上限は、1 回の実行で 10 ms。超�
 
 GitHub の Environment `production` の Secret を直し、Actions の「Deploy」を Run workflow で動かす。Worker の Secret は、デプロイのたびに Environment の値で上書きされるので、Cloudflare のダッシュボードで直しても次のデプロイで戻る。
 
-任意の Secret(`DOCKERHUB_USERNAME` と `DOCKERHUB_TOKEN` の組、`GH_RELEASES_TOKEN`)は、Environment から消しても Worker には残る(wrangler は渡さなかった Secret を消さない)。やめるときは、Environment から消し(Docker Hub は 2 つとも)、Workers & Pages の `server-dashboard` の Settings の Variables and Secrets でも消す。
+任意の Secret(`DOCKERHUB_USERNAME` と `DOCKERHUB_TOKEN` の組、`GH_RELEASES_TOKEN`)は、Environment から消しても Worker には残る(wrangler は渡さなかった Secret を消さない)。やめるときは、Environment から消し(Docker Hub は 2 つとも)、Workers & Pages の `server-dashboard` の Settings の Variables and Secrets でも消す。最後に、発行元(Docker Hub、GitHub)でトークンを削除する。
 
 ## クレデンシャルを作り直すとき
 
@@ -204,5 +204,6 @@ Docker Hub は、匿名の回数を IP ごとに数える。Workers の外向き
 2. GitHub の Environment `production` の Secret に、`GH_RELEASES_TOKEN` の名前で足す。
 3. Actions の「Deploy」を Run workflow で動かす。「Deploy」のログの「Secret を n 個書きました」に、`GH_RELEASES_TOKEN` があることを確かめる。
 4. Workers の Observability の、毎時 41 分の Cron のログで確かめる。最後の成功から 6 時間たつまでは取りに行かないので、出ないこともある。
-   - 「agent release: 取れた(auth: true)」なら、トークンを付けて取れている。`auth: false` なら、Worker にトークンが渡っていない。
+   - 「GitHub の Release の一覧を取れた(auth: true, ratelimit_limit: 5000)」なら、トークンを付けて取れている。`auth: false` なら、Worker にトークンが渡っていない。
    - 「agent release: auth: …」なら、GitHub がトークンを拒んだ(期限切れ、削除した、値の誤り)。「token_invalid」なら、値にトークンに使われない文字が入っている(要求は送っていない)。直して 2 から。
+   - 「agent release: rate_limited: …」が続くなら、「GitHub の Release の一覧を取れなかった」のログの `auth` と `ratelimit_limit` を見る。`auth: false` で 60 なら、トークンが渡っていない。

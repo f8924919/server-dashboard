@@ -1,7 +1,7 @@
-import type { AgentReleaseInfo } from "../shared/api";
+import type { AgentReleaseError, AgentReleaseInfo } from "../shared/api";
 import { dateTime, relativeTime } from "./format";
 
-const ERROR_TEXT: Record<string, string> = {
+const ERROR_TEXT: Record<AgentReleaseError, string> = {
 	http: "GitHub がエラーを返した",
 	rate_limited: "GitHub の回数制限",
 	redirect: "リダイレクトされた",
