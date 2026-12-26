@@ -218,7 +218,6 @@ export type ServerSummary = {
 	snapshot: SnapshotSummary | null;
 };
 
-/** GitHub Releases の、エージェントの最新の版の確認。 */
 /** エージェントの Release の確認の、失敗の区分。画面の文言は client/agent.tsx。 */
 export type AgentReleaseError =
 	| "http"
@@ -232,6 +231,7 @@ export type AgentReleaseError =
 	/** トークンの形が不正なので、要求を送らなかった。 */
 	| "token_invalid";
 
+/** GitHub Releases の、エージェントの最新の版の確認。 */
 export type AgentReleaseInfo = {
 	/** 最新の x.y.z。リリースが無ければ null。 */
 	version: string | null;

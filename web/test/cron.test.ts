@@ -77,6 +77,14 @@ describe("Cron", () => {
 		await waitOnExecutionContext(ctx);
 		spy.mockRestore();
 
+		// Basic 認証の中に入っていても気づけるよう、復号した値も見る。
+		const leaks = (q: Request) =>
+			[q.url, ...[...q.headers].map(([, v]) => v)].some((v) => {
+				const b64 = /^Basic (.+)$/i.exec(v)?.[1];
+				return v.includes(TOKEN) || (b64 && atob(b64).includes(TOKEN));
+			});
+		expect(sent.filter(leaks).map((q) => q.url)).toEqual([RELEASES_URL]);
+		// 上の確認が空振りでないよう、どちらのレジストリでもタグの一覧まで進んだことを確かめる。
 		for (const part of [
 			"registry-1.docker.io/v2/library/nginx/manifests/",
 			"auth.docker.io/token",
@@ -90,13 +98,6 @@ describe("Cron", () => {
 				part,
 			).toBe(true);
 		}
-		// Basic 認証の中に入っていても気づけるよう、復号した値も見る。
-		const leaks = (q: Request) =>
-			[q.url, ...[...q.headers].map(([, v]) => v)].some((v) => {
-				const b64 = /^Basic (.+)$/i.exec(v)?.[1];
-				return v.includes(TOKEN) || (b64 && atob(b64).includes(TOKEN));
-			});
-		expect(sent.filter(leaks).map((q) => q.url)).toEqual([RELEASES_URL]);
 		expect(
 			sent.find((q) => q.url === RELEASES_URL)?.headers.get("authorization"),
 		).toBe(`Bearer ${TOKEN}`);
