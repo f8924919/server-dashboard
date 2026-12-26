@@ -75,6 +75,8 @@ async function insertSnapshot(
 	opts: {
 		packages?: { state: "ok" | "failed"; items: unknown[] };
 		containers?: { state: "ok" | "failed"; items: unknown[] };
+		/** errors の source。 */
+		errors?: string[];
 	},
 ) {
 	const p = opts.packages;
@@ -84,13 +86,16 @@ async function insertSnapshot(
 		  hostname, os, kernel, arch, uptime_sec, reboot_required, cpu_percent, load1, load5, load15,
 		  mem_total_bytes, mem_used_bytes, disks, errors,
 		  packages_state, packages, packages_ok_at, containers_state, containers, containers_ok_at)
-		 VALUES (?, ?, ?, 1, '0.1.0', 'h', 'os', 'k', 'amd64', 1, NULL, 0, 0, 0, 0, 1, 0, '[]', '[]',
+		 VALUES (?, ?, ?, 1, '0.1.0', 'h', 'os', 'k', 'amd64', 1, NULL, 0, 0, 0, 0, 1, 0, '[]', ?,
 		  ?, ?, ?, ?, ?, ?)`,
 	)
 		.bind(
 			serverId,
 			receivedAt,
 			receivedAt,
+			JSON.stringify(
+				(opts.errors ?? []).map((source) => ({ source, message: "m" })),
+			),
 			p?.state ?? "not_collected",
 			p
 				? JSON.stringify({
@@ -246,6 +251,44 @@ describe("GET /api/updates", () => {
 			await sign(keys, serviceClaims("s-x.access")),
 		);
 		expect(res.status).toBe(403);
+	});
+
+	it("一部だけ取れなかったサーバーを、更新が 0 件でも示す。取得失敗とほかの項目の理由は含めない", async () => {
+		for (const id of ["a", "b", "c", "d"])
+			await insertServer(id, `${id}.access`);
+		const none = { state: "ok" as const, items: [] };
+		// 詳細を取れなかったコンテナ(更新があっても、判定不能になる)
+		const lost = {
+			...container("w", "ghcr.io/ex/app:1", "", null),
+			repo_digests: [],
+			incomplete: true,
+		};
+		await insertSnapshot("a", ago(60), {
+			packages: none,
+			containers: { state: "ok", items: [lost] },
+			errors: ["docker"],
+		});
+		await insertSnapshot("b", ago(60), {
+			packages: none,
+			containers: none,
+			errors: ["disks", "apt", "apt"],
+		});
+		await insertSnapshot("c", ago(60), {
+			packages: { state: "failed", items: [] },
+			containers: { state: "failed", items: [] },
+			errors: ["dnf", "docker"],
+		});
+		await insertSnapshot("d", ago(60), {
+			packages: none,
+			containers: none,
+			errors: ["reboot", "logins", "limits"],
+		});
+		const u = await updates();
+		expect(u.items).toEqual([]);
+		expect(u.partial.map((p) => [p.server_id, p.kind])).toEqual([
+			["a", "container"],
+			["b", "package"],
+		]);
 	});
 
 	it("サーバーが無ければ空", async () => {

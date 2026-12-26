@@ -1,6 +1,6 @@
 import type { CollectError, LoginsDetail } from "../shared/api";
 import { dateTime } from "./format";
-import { SectionState } from "./sectionState";
+import { PartialNotice, SectionState } from "./sectionState";
 
 /** 詳細の直近のログインの欄。 */
 export function LoginsSection({
@@ -20,6 +20,7 @@ export function LoginsSection({
 				errors={errors}
 				notCollected="このエージェントはログインの記録を送っていません"
 			/>
+			<PartialNotice state={state} sources={["logins"]} errors={errors} />
 			{data && (
 				<div className={state === "failed" ? "faded" : undefined}>
 					{data.items.length === 0 ? (

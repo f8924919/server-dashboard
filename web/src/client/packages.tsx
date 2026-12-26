@@ -3,7 +3,9 @@ import type {
 	PackagesDetail,
 	PackagesSummary,
 } from "../shared/api";
+import { UPDATE_SOURCES } from "../shared/updates";
 import { dateTime, relativeTime } from "./format";
+import { PartialNotice } from "./sectionState";
 
 /** パッケージ情報がこれより古ければ「情報が古い」(docs/spec/screens.md)。 */
 export const PACKAGES_OLD_AFTER_MS = 48 * 60 * 60 * 1000;
@@ -107,6 +109,11 @@ export function PackagesSection({
 					)}
 				</div>
 			)}
+			<PartialNotice
+				state={state}
+				sources={UPDATE_SOURCES.package}
+				errors={errors}
+			/>
 			{data && (
 				<div className={state === "failed" ? "faded" : undefined}>
 					<p className="pkg-meta">

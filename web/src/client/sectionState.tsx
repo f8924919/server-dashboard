@@ -1,6 +1,27 @@
 import type { CollectError, PackagesState } from "../shared/api";
 import { dateTime } from "./format";
 
+/** 取れたが、一部を取れなかったことの知らせ。取れたのに理由があるのは、一部の失敗か、切り詰めたとき。 */
+export function PartialNotice({
+	state,
+	sources,
+	errors,
+}: {
+	state: PackagesState;
+	/** errors の source。 */
+	sources: readonly string[];
+	errors: CollectError[];
+}) {
+	const partial =
+		state === "ok" ? errors.filter((e) => sources.includes(e.source)) : [];
+	if (partial.length === 0) return null;
+	return (
+		<div className="banner banner-warning">
+			一部を取得できなかった: {partial.map((e) => e.message).join(" / ")}
+		</div>
+	);
+}
+
 /** 項目を集めていないか、取得に失敗したことの知らせ。ok なら何も出さない。 */
 export function SectionState({
 	section,

@@ -130,8 +130,10 @@ type Container struct {
 	StartedAt      *string  `json:"started_at"`
 	// Health は healthcheck の状態(starting、healthy、unhealthy)。healthcheck が無ければ nil。
 	Health *string `json:"health"`
-	// RestartCount は、再起動の方針で起動し直した回数。
-	RestartCount uint64 `json:"restart_count"`
+	// RestartCount は、再起動の方針で起動し直した回数。取れなければ nil(省略する)。
+	RestartCount *uint64 `json:"restart_count,omitempty"`
+	// Incomplete は、詳細を取れず、一部の項目が無いことを表す。RepoDigests が空でも、ローカルでビルドしたとは限らない。
+	Incomplete bool `json:"incomplete,omitempty"`
 }
 
 // CollectError は、集められなかった、または切り詰めたことの記録。

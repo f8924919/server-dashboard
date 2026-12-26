@@ -1,5 +1,11 @@
 import type { ContainerUpdate, ServerSummary, UpdateRow } from "./api";
 
+/** 更新の種類ごとの、errors の source。取れたのにこの理由があれば、一部だけ取れていない。 */
+export const UPDATE_SOURCES: Record<UpdateRow["kind"], readonly string[]> = {
+	package: ["apt", "dnf", "packages"],
+	container: ["docker", "containers"],
+};
+
 /** 更新があるコンテナか。同じタグの新しいイメージか、より新しい版のタグがあれば数える。 */
 export function hasUpdate(u: ContainerUpdate): boolean {
 	return u.status === "available" || u.newer !== null;

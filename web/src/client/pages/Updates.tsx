@@ -7,6 +7,11 @@ import { StatusBadge } from "../components";
 import { SecurityCell } from "../packages";
 import { QueryState } from "../QueryState";
 
+const KIND_LABEL: Record<UpdateRow["kind"], string> = {
+	package: "パッケージ",
+	container: "コンテナ",
+};
+
 export function Updates() {
 	const q = useQuery({
 		queryKey: ["updates"],
@@ -70,6 +75,7 @@ export function Updates() {
 							{shown.length} / {items.length} 件(sec {security})
 						</span>
 					</fieldset>
+					<PartialServers partial={q.data.partial} />
 					{items.length === 0 ? (
 						<p className="empty">更新はありません。</p>
 					) : shown.length === 0 ? (
@@ -106,6 +112,25 @@ export function Updates() {
 	);
 }
 
+/** 一部だけ取れなかったサーバー。その更新は、表に出ていないかもしれない。 */
+function PartialServers({ partial }: { partial: UpdatesResponse["partial"] }) {
+	if (partial.length === 0) return null;
+	return (
+		<div className="banner banner-warning">
+			一部を取得できず、表が揃っていないかもしれません:{" "}
+			{partial.map((p, i) => (
+				<span key={`${p.server_id} ${p.kind}`}>
+					{i > 0 && "、"}
+					<Link to={`/servers/${encodeURIComponent(p.server_id)}`}>
+						{p.server_name}
+					</Link>
+					({KIND_LABEL[p.kind]})
+				</span>
+			))}
+		</div>
+	);
+}
+
 function Row({ row: r }: { row: UpdateRow }) {
 	const dim = r.failed || r.server_status !== "online";
 	return (
@@ -129,7 +154,7 @@ function Row({ row: r }: { row: UpdateRow }) {
 					</>
 				)}
 			</td>
-			<td>{r.kind === "package" ? "パッケージ" : "コンテナ"}</td>
+			<td>{KIND_LABEL[r.kind]}</td>
 			<td className="mono">{r.name}</td>
 			{r.kind === "package" ? (
 				<>

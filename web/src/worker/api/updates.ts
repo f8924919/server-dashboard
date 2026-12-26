@@ -1,12 +1,14 @@
 import type {
+	CollectError,
 	ServerStatus,
 	UpdateRow,
 	UpdatesResponse,
 } from "../../shared/api";
-import { hasUpdate } from "../../shared/updates";
+import { hasUpdate, UPDATE_SOURCES } from "../../shared/updates";
 import {
 	byText,
 	loadEnabled,
+	parseArray,
 	readContainers,
 	readPackages,
 	SECURITY_ORDER,
@@ -45,6 +47,7 @@ export async function listUpdates(
 ): Promise<UpdatesResponse> {
 	const { rows, lookups } = await loadEnabled(d1);
 	const items: UpdateRow[] = [];
+	const partial: UpdatesResponse["partial"] = [];
 	for (const { servers: s, snapshots: snap } of rows) {
 		if (!snap) continue;
 		const status: ServerStatus = statusOf(snap.receivedAt, now);
@@ -78,6 +81,18 @@ export async function listUpdates(
 				newer: c.update.newer,
 			});
 		}
+		const errors = parseArray<CollectError>(snap.errors);
+		for (const [kind, state] of [
+			["package", packages.state],
+			["container", containers.state],
+		] as const) {
+			if (
+				state === "ok" &&
+				errors.some((e) => UPDATE_SOURCES[kind].includes(e.source))
+			) {
+				partial.push({ server_id: s.id, server_name: s.displayName, kind });
+			}
+		}
 	}
 	items.sort(compareUpdates);
 	return {
@@ -86,6 +101,7 @@ export async function listUpdates(
 			id: s.id,
 			display_name: s.displayName,
 		})),
+		partial,
 		items,
 	};
 }

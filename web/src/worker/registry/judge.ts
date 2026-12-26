@@ -54,6 +54,8 @@ export type JudgeInput = {
 	image: string;
 	image_id: string;
 	repo_digests: readonly string[];
+	/** 詳細を取れなかった(docs/spec/ingest-api.md)。 */
+	incomplete?: boolean | undefined;
 };
 
 export type Lookups = {
@@ -80,6 +82,9 @@ export function judge(
 	now: Date,
 ): ContainerUpdate {
 	const none = { newer: null, newer_note: null };
+	// image も、一覧から取った値だと、タグでなくイメージ ID のことがあるので、先に見る。
+	if (item.incomplete && item.repo_digests.length === 0)
+		return { ...unknown("詳細を取れなかった"), ...none };
 	const p = parseRef(item.image);
 	if (!p.ok) return { ...unknown(REF_REASONS[p.problem]), ...none };
 	if (item.repo_digests.length === 0)
