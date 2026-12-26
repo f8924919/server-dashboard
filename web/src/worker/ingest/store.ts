@@ -1,6 +1,7 @@
 import { eq, lt } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { metrics, snapshots } from "../db/schema";
+import { carryDigests, needsCarry } from "./carry";
 import { type StoredNetwork, withRates } from "./rates";
 import { type IngestV1, storedNetwork } from "./schema";
 
@@ -57,6 +58,18 @@ async function previousNetwork(
 	}
 }
 
+/** 前回集められた containers の JSON。無ければ null。 */
+async function previousContainers(
+	d1: D1Database,
+	serverId: string,
+): Promise<string | null> {
+	const [row] = await drizzle(d1)
+		.select({ containers: snapshots.containers })
+		.from(snapshots)
+		.where(eq(snapshots.serverId, serverId));
+	return row?.containers ?? null;
+}
+
 /** 記録先の serverId は、認証で決まった行のものだけを渡す(payload からは決めない)。 */
 export async function storeIngest(
 	d1: D1Database,
@@ -93,7 +106,12 @@ export async function storeIngest(
 		autoUpdates: host.auto_updates ? JSON.stringify(host.auto_updates) : null,
 	};
 	const pk = sectionColumns(payload.packages, received);
-	const ct = sectionColumns(payload.containers, received);
+	const ct = sectionColumns(
+		needsCarry(payload.containers)
+			? carryDigests(payload.containers, await previousContainers(d1, serverId))
+			: payload.containers,
+		received,
+	);
 	const sd = sectionColumns(payload.systemd, received);
 	const lg = sectionColumns(payload.logins, received);
 	const nw = sectionColumns(

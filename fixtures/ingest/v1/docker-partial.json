@@ -62,7 +62,7 @@
         "compose_project": "app",
         "compose_service": "db",
         "image": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-        "image_id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "image_id": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
         "repo_digests": [],
         "state": "running",
         "started_at": null,
