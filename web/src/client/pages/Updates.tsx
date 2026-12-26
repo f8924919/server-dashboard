@@ -117,7 +117,7 @@ function PartialServers({ partial }: { partial: UpdatesResponse["partial"] }) {
 	if (partial.length === 0) return null;
 	return (
 		<div className="banner banner-warning">
-			一部を取得できず、表に無い更新があるかもしれません:{" "}
+			一部を取得できず、表が揃っていないかもしれません:{" "}
 			{partial.map((p, i) => (
 				<span key={`${p.server_id} ${p.kind}`}>
 					{i > 0 && "、"}

@@ -129,10 +129,15 @@ type dockerInspect struct {
 
 // dockerImage は、GET /images/{id}/json のうち使う項目。
 type dockerImage struct {
+	ID          string   `json:"Id"`
 	RepoDigests []string `json:"RepoDigests"`
 }
 
-var errNotFound = errors.New("見つからない")
+var (
+	errNotFound = errors.New("見つからない")
+	// errEmptyInspect は、JSON としては読めたが、必ずあるはずの項目(コンテナの名前と状態、イメージの ID)が無い応答({} など)。
+	errEmptyInspect = errors.New("応答に必要な項目が無い")
+)
 
 func (d *dockerClient) collect(ctx context.Context) (*payload.Containers, *ContainerNames, error) {
 	var list []dockerList
@@ -149,6 +154,9 @@ func (d *dockerClient) collect(ctx context.Context) (*payload.Containers, *Conta
 		if errors.Is(err, errNotFound) {
 			continue // 一覧の後に消えた
 		}
+		if err == nil && (in.Name == "" || in.State.Status == "") {
+			err = errEmptyInspect
+		}
 		if err != nil {
 			badContainers.add(l.name(), err)
 			items = append(items, l.container())
@@ -159,6 +167,9 @@ func (d *dockerClient) collect(ctx context.Context) (*payload.Containers, *Conta
 		if !ok {
 			var img dockerImage
 			err := d.inspect(ctx, "/images/"+url.PathEscape(in.Image)+"/json", &img)
+			if err == nil && img.ID == "" {
+				err = errEmptyInspect
+			}
 			switch {
 			case errors.Is(err, errNotFound):
 				ds = []string{}
@@ -177,16 +188,39 @@ func (d *dockerClient) collect(ctx context.Context) (*payload.Containers, *Conta
 		items = append(items, c)
 		names.add(l.ID, in)
 	}
-	var partial error
+	return &payload.Containers{Runtime: "docker", Supported: true, Items: items}, names, inspectError(badContainers, badImages)
+}
+
+// inspectError は、詳細を取れなかったことを 1 つの Partial にまとめる。何も無ければ nil。
+// errors の 1 件は 512 バイトで切られるので、理由を先に、名前を後に書く。
+func inspectError(containers, images failures) error {
+	var reasons, targets []string
 	for _, f := range []struct {
 		what string
 		failures
-	}{{"コンテナの詳細", badContainers}, {"イメージの詳細", badImages}} {
-		if f.first != nil {
-			partial = joinPartial(partial, Partial(d.wrap(fmt.Sprintf("%s %d 件(%s)", f.what, f.n, f.sample()), f.first)))
+	}{{"コンテナ", containers}, {"イメージ", images}} {
+		if f.first == nil {
+			continue
 		}
+		err := f.first
+		// 要求のパス(コンテナの ID)は、名前を書くので要らない。
+		if u := (*url.Error)(nil); errors.As(err, &u) {
+			err = u.Err
+		}
+		reasons = append(reasons, fmt.Sprintf("%sの詳細を取れない: %s%s", f.what, clip(err.Error(), 100), hint(err)))
+		targets = append(targets, fmt.Sprintf("%s %d 件: %s", f.what, f.n, f.sample()))
 	}
-	return &payload.Containers{Runtime: "docker", Supported: true, Items: items}, names, partial
+	if reasons == nil {
+		return nil
+	}
+	return Partial(fmt.Errorf("%s(%s)", strings.Join(reasons, "、"), strings.Join(targets, "、")))
+}
+
+func clip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
 }
 
 // failures は、取れなかったものの数、先頭の数件の名前、最初の理由。
@@ -199,7 +233,7 @@ type failures struct {
 func (f *failures) add(name string, err error) {
 	f.n++
 	if len(f.names) < 3 {
-		f.names = append(f.names, printable(name))
+		f.names = append(f.names, clip(printable(name), 40))
 	}
 	if f.first == nil {
 		f.first = err
@@ -336,22 +370,25 @@ func (d *dockerClient) get(ctx context.Context, path string, v any) error {
 
 // wrap は、何をしていて失敗したかと、socket と API の版を付け、よくある原因を補う。
 func (d *dockerClient) wrap(what string, err error) error {
-	hint := ""
-	switch {
-	case errors.Is(err, syscall.EACCES):
-		hint = "(実行ユーザーが docker グループに入っているか確かめる)"
-	case errors.Is(err, syscall.ENOENT):
-		hint = "(Docker が動いているか、docker_socket の設定を確かめる)"
-	case errors.Is(err, syscall.ECONNREFUSED):
-		hint = "(Docker が動いているか確かめる)"
-	case errors.Is(err, context.DeadlineExceeded):
-		hint = "(締め切りまでに応答が無かった)"
-	}
 	api := ""
 	if d.apiVersion != "" {
 		api = ", API " + d.apiVersion
 	}
-	return fmt.Errorf("%sを取れない(%s%s): %w%s", what, d.socket, api, err, hint)
+	return fmt.Errorf("%sを取れない(%s%s): %w%s", what, d.socket, api, err, hint(err))
+}
+
+func hint(err error) string {
+	switch {
+	case errors.Is(err, syscall.EACCES):
+		return "(実行ユーザーが docker グループに入っているか確かめる)"
+	case errors.Is(err, syscall.ENOENT):
+		return "(Docker が動いているか、docker_socket の設定を確かめる)"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "(Docker が動いているか確かめる)"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "(締め切りまでに応答が無かった)"
+	}
+	return ""
 }
 
 func firstLine(s string) string {

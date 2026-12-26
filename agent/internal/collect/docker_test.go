@@ -8,12 +8,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/f8924919/server-dashboard/agent/internal/payload"
 )
 
 // shortDir は、unix socket のパスの長さの上限(108 バイト)に収まる一時ディレクトリを作る。
@@ -85,9 +88,9 @@ func engine(w http.ResponseWriter, r *http.Request) {
 	case "/containers/c3/json":
 		writeJSON(w, inspect("/proj-web-2", "example/app", "sha256:img1", "exited", "2026-12-15T01:00:00Z", compose))
 	case "/images/sha256:img1/json":
-		writeJSON(w, map[string]any{"RepoDigests": []string{"example/app@sha256:d1"}})
+		writeJSON(w, map[string]any{"Id": "sha256:img", "RepoDigests": []string{"example/app@sha256:d1"}})
 	case "/images/sha256:img2/json":
-		writeJSON(w, map[string]any{"RepoDigests": nil}) // ローカルでビルドしたイメージ
+		writeJSON(w, map[string]any{"Id": "sha256:img", "RepoDigests": nil}) // ローカルでビルドしたイメージ
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		writeJSON(w, map[string]string{"message": "No such container"})
@@ -168,7 +171,7 @@ func TestDockerHealthAndRestartCount(t *testing.T) {
 		case strings.HasPrefix(r.URL.Path, "/containers/"):
 			writeJSON(w, cases[strings.Split(r.URL.Path, "/")[2]])
 		default:
-			writeJSON(w, map[string]any{"RepoDigests": nil})
+			writeJSON(w, map[string]any{"Id": "sha256:img", "RepoDigests": nil})
 		}
 	})
 	c, _, err := Docker(context.Background(), sock)
@@ -224,7 +227,9 @@ func listed(id, name, status string) map[string]any {
 func TestDockerKeepsListWhenInspectFails(t *testing.T) {
 	fail := func(w http.ResponseWriter) { w.WriteHeader(http.StatusInternalServerError) }
 	broken := func(w http.ResponseWriter) { _, _ = w.Write([]byte("{")) }
-	for name, bad := range map[string]func(http.ResponseWriter){"500": fail, "壊れた応答": broken} {
+	empty := func(w http.ResponseWriter) { _, _ = w.Write([]byte("{}")) }
+	null := func(w http.ResponseWriter) { _, _ = w.Write([]byte("null")) }
+	for name, bad := range map[string]func(http.ResponseWriter){"500": fail, "壊れた応答": broken, "空の応答": empty, "null": null} {
 		t.Run(name, func(t *testing.T) {
 			var f fakeEngine
 			sock := f.serve(t, func(w http.ResponseWriter, r *http.Request) {
@@ -236,13 +241,13 @@ func TestDockerKeepsListWhenInspectFails(t *testing.T) {
 				case "/containers/c2/json":
 					writeJSON(w, inspect("/db", "example/db:1", "sha256:c2", "running", "2026-12-15T01:00:00Z", nil))
 				case "/images/sha256:c2/json":
-					writeJSON(w, map[string]any{"RepoDigests": []string{"example/db@sha256:d"}})
+					writeJSON(w, map[string]any{"Id": "sha256:img", "RepoDigests": []string{"example/db@sha256:d"}})
 				default:
 					w.WriteHeader(http.StatusNotFound)
 				}
 			})
 			c, names, err := Docker(context.Background(), sock)
-			if err == nil || !IsPartial(err) || !strings.Contains(err.Error(), "コンテナの詳細 1 件(web)") {
+			if err == nil || !IsPartial(err) || !strings.Contains(err.Error(), "(コンテナ 1 件: web)") {
 				t.Fatalf("err = %v", err)
 			}
 			if len(c.Items) != 2 {
@@ -265,8 +270,32 @@ func TestDockerKeepsListWhenInspectFails(t *testing.T) {
 	}
 }
 
+// 名前や Docker の文が長くても、両方の理由が、errors の 1 件の上限で切られる前に入る。
+func TestInspectErrorPutsReasonsFirst(t *testing.T) {
+	var c, i failures
+	for range 5 {
+		c.add(strings.Repeat("n", 250), &url.Error{Op: "Get", URL: strings.Repeat("u", 200), Err: context.DeadlineExceeded})
+		i.add(strings.Repeat("r", 250), fmt.Errorf("HTTP 500: %s", strings.Repeat("m", 1000)))
+	}
+	err := inspectError(c, i)
+	msg := err.Error()
+	head := msg[:min(len(msg), payload.MaxErrorMessage)]
+	if !IsPartial(err) || !strings.Contains(head, "締め切りまでに応答が無かった") || !strings.Contains(head, "HTTP 500: mmm") || !strings.Contains(head, "コンテナ 5 件: nnn") {
+		t.Errorf("%d バイト: %s", len(msg), head)
+	}
+	if err := inspectError(failures{}, failures{}); err != nil {
+		t.Errorf("失敗が無いのに %v", err)
+	}
+}
+
 // 同じイメージを取れなければ、コンテナの詳細は残し、1 回だけ待つ。
 func TestDockerKeepsDetailsWhenImageFails(t *testing.T) {
+	for _, status := range []int{http.StatusInternalServerError, http.StatusOK} { // 200 は、空の応答({})
+		t.Run(fmt.Sprint(status), func(t *testing.T) { testImageFails(t, status) })
+	}
+}
+
+func testImageFails(t *testing.T, status int) {
 	var f fakeEngine
 	sock := f.serve(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -275,11 +304,12 @@ func TestDockerKeepsDetailsWhenImageFails(t *testing.T) {
 		case strings.HasPrefix(r.URL.Path, "/containers/"):
 			writeJSON(w, inspect("/x", "example/x:1", "sha256:same", "running", "2026-12-15T01:00:00Z", nil))
 		default:
-			w.WriteHeader(http.StatusInternalServerError)
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte("{}"))
 		}
 	})
 	c, _, err := Docker(context.Background(), sock)
-	if err == nil || !IsPartial(err) || !strings.Contains(err.Error(), "イメージの詳細 1 件(example/x:1)") || len(c.Items) != 3 {
+	if err == nil || !IsPartial(err) || !strings.Contains(err.Error(), "(イメージ 1 件: example/x:1)") || len(c.Items) != 3 {
 		t.Fatalf("%+v, %v", c, err)
 	}
 	for _, it := range c.Items {
@@ -314,7 +344,7 @@ func TestDockerOneHangingInspect(t *testing.T) {
 		case "/containers/c2/json":
 			writeJSON(w, inspect("/db", "example/db:1", "sha256:c2", "running", "2026-12-15T01:00:00Z", nil))
 		default:
-			writeJSON(w, map[string]any{"RepoDigests": []string{"example/db@sha256:d"}})
+			writeJSON(w, map[string]any{"Id": "sha256:img", "RepoDigests": []string{"example/db@sha256:d"}})
 		}
 	})
 	defer close(release)
@@ -354,7 +384,7 @@ func TestDockerAllInspectsHang(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	c, _, err := Docker(ctx, sock)
-	if err == nil || !IsPartial(err) || !strings.Contains(err.Error(), "8 件(n0、n1、n2 など)") || len(c.Items) != n {
+	if err == nil || !IsPartial(err) || !strings.Contains(err.Error(), "8 件: n0、n1、n2 など)") || len(c.Items) != n {
 		t.Fatalf("%+v, %v", c, err)
 	}
 }

@@ -87,7 +87,7 @@
   "errors": [
     {
       "source": "docker",
-      "message": "コンテナの詳細 1 件(app-db-1)を取れない(/var/run/docker.sock): 応答が無い"
+      "message": "コンテナの詳細を取れない: context deadline exceeded(締め切りまでに応答が無かった)(コンテナ 1 件: app-db-1)"
     }
   ]
 }

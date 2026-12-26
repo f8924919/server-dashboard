@@ -227,6 +227,17 @@ describe("表示", () => {
 		expect(d.errors.map((e) => e.source)).toEqual(["docker"]);
 	});
 
+	it.each(["yes", 1, null])(
+		"incomplete が真偽値でなければ 400: %s",
+		async (v) => {
+			const p = structuredClone(partial) as Payload & {
+				containers: { items: Record<string, unknown>[] };
+			};
+			for (const i of p.containers.items) i.incomplete = v;
+			await ingest("ct-a", p, 400);
+		},
+	);
+
 	it("未知の health は 400", async () => {
 		const p = structuredClone(full) as typeof full;
 		(p.containers.items[0] as { health: string | null }).health = "none";
