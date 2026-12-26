@@ -305,6 +305,23 @@ it("コンテナの詳細を取れず、タグが別のイメージに移って�
 	}
 });
 
+it("前回の digest が無いコンテナの参照がイメージ ID でも、同じイメージの別のコンテナから引き継がない", async () => {
+	const x = good("x");
+	await send([x]);
+	const w = lostContainer(good("w"), { image: ID_A });
+	// 1 回目は前回に w が無く、2 回目は w があるが digest が無い。
+	for (let i = 0; i < 2; i++) {
+		await send([w, x]);
+		await expectShown(
+			[
+				[w, {}, "unknown", LOST],
+				[x, {}, "available", null],
+			],
+			["x"],
+		);
+	}
+});
+
 it("既知の穴: イメージ ID の指定で作り直し、コンテナの詳細を取れなければ、前の参照の更新を出す", async () => {
 	// 送られる値が、上の「タグが移った」と同じで、見分けられない。詳細を取れれば直る。
 	const w = good("w");
