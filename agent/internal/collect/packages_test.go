@@ -150,6 +150,19 @@ func TestParseAptListWithoutInstalledLine(t *testing.T) {
 	}
 }
 
+func TestParseAptLineSuites(t *testing.T) {
+	for line, want := range map[string]bool{
+		"a/My Vendor-security 2 amd64 [upgradable from: 1]":        true, // 空白を含む名前の終わりまで読む
+		"a/My-security Vendor 2 amd64 [upgradable from: 1]":        false,
+		"a/stable,My Vendor-security,now 2 amd64 [installed,auto]": true,
+	} {
+		v, ok := parseAptLine(line)
+		if !ok || v.version != "2" || v.security() != want {
+			t.Errorf("%q: %+v %v, want security %v", line, v, ok, want)
+		}
+	}
+}
+
 func securityText(b *bool) string {
 	if b == nil {
 		return "nil"
@@ -371,6 +384,22 @@ func TestDnfUnreadableLineIsSkipped(t *testing.T) {
 	}
 	if ups, err := parseDnfCheckUpdate("Warning: something odd happened here\n"); err == nil || IsPartial(err) {
 		t.Errorf("1 件も読めなければ全体の失敗: %v %v", ups, err)
+	}
+}
+
+// 1 語だけの読めない行を、折り返された名前と取り違えて、次の正しい行まで落とさない。
+func TestDnfLoneTokenDoesNotEatNextLine(t *testing.T) {
+	const rest = "kernel.x86_64 5.1 baseos\nfoo.noarch 1.0 appstream\n"
+	for _, lone := range []string{"https://mirror.example/x\n", "cache.repo\n\n", "verylongname.x86_64\n", "a.repo\nb.repo\n"} {
+		ups, err := parseDnfCheckUpdate(lone + rest)
+		if len(ups) != 2 || ups[0].Name != "kernel.x86_64" || err == nil || !IsPartial(err) {
+			t.Errorf("%q: = %+v, %v", lone, ups, err)
+		}
+	}
+	// 折り返しの後に、読めない 1 語が続く
+	ups, err := parseDnfCheckUpdate("long-name.noarch\n   1.2-3 epel\ncache.repo\n" + rest)
+	if len(ups) != 3 || ups[0].Name != "long-name.noarch" || err == nil {
+		t.Errorf("= %+v, %v", ups, err)
 	}
 }
 

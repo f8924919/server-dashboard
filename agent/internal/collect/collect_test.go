@@ -265,6 +265,7 @@ func TestHiddenMountsAreSkipped(t *testing.T) {
 		// systemd の ProtectHome=read-only は、/home を自分自身の上に読み取り専用で重ねる
 		{"自分自身を重ねた", "30 20 8:1 / /home rw - ext4 /dev/sdb1 rw\n31 30 8:1 / /home ro - ext4 /dev/sdb1 rw\n", []string{"/", "/home"}},
 		{"名前の頭が同じだけの場所", "30 20 8:1 / /data2 rw - ext4 /dev/sdb1 rw\n31 20 0:51 / /data rw - tmpfs tmpfs rw\n", []string{"/", "/data2"}},
+		{"autofs が同じ場所にローカルのディスクをマウントした", "30 20 0:45 / /mnt/a rw - autofs systemd-1 rw\n31 30 8:1 / /mnt/a rw - ext4 /dev/sdb1 rw\n", []string{"/", "/mnt/a"}},
 		{"入れ子", "30 20 8:1 / /srv rw - ext4 /dev/sdb1 rw\n31 30 8:2 / /srv/m rw - ext4 /dev/sdc1 rw\n", []string{"/", "/srv", "/srv/m"}},
 	}
 	for _, c := range cases {

@@ -28,6 +28,10 @@ func slowServer(t *testing.T, mounts int, statfs func(string) (collect.FSUsage, 
 	for i := range mounts {
 		mi += fmt.Sprintf("%d 20 8:%d / /data%d rw - ext4 /dev/sd%d rw\n", 30+i, i, i, i)
 	}
+	// systemctl も呼ばれるように、systemd で動いているサーバーにする。
+	if err := os.MkdirAll(filepath.Join(root, "run/systemd/system"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for path, body := range map[string]string{
 		"etc/os-release":            "ID=almalinux\nPRETTY_NAME=\"AlmaLinux 9\"\n",
 		"proc/sys/kernel/osrelease": "5.14.0\n",
@@ -112,7 +116,7 @@ func TestRunSendsWhatItHasWhenEverythingHangs(t *testing.T) {
 	for _, e := range p.Errors {
 		reasons[e.Source] = true
 	}
-	for _, s := range []string{"reboot", "disks", "dnf", "docker"} {
+	for _, s := range []string{"reboot", "disks", "dnf", "docker", "systemd"} {
 		if !reasons[s] {
 			t.Errorf("%s の理由が無い: %+v", s, p.Errors)
 		}

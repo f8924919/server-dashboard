@@ -278,7 +278,12 @@ func parseDnfCheckUpdate(out string) ([]payload.PackageUpdate, error) {
 		}
 		fields := strings.Fields(line)
 		if pending != "" {
-			fields = append([]string{pending}, fields...)
+			// 折り返しの続きは、版とリポジトリの 2 語。違えば、折り返しではなかった(次の行は、次の行として読む)。
+			if len(fields) == 2 {
+				fields = append([]string{pending}, fields...)
+			} else {
+				bad.add(pending)
+			}
 			pending = ""
 		}
 		switch {
