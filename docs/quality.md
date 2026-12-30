@@ -7,17 +7,17 @@
 - 当てはまらない見出しは消す。既存の文書に答えがあれば、そこを指す。
 - 依頼で受け取った仕様やモックなど、後から正解の根拠として参照するものは、リポジトリに保存し、その場所を「正解の根拠」に書く。
 - 毎回は要らない詳細（手順、経緯、一覧）は別の文書に分け、ここには、いつ読むかと場所だけを書く。どの変更で何を行うかという判断の条件は、ここに残す。
-- 大きさの目安（UTF-8 のバイト数）: このファイルは約 5KB。CLAUDE.md は、共通部分が約 4KB、「プロジェクト」が約 1KB。超えるなら、足す前に削るか分ける。
+- 大きさの目安（UTF-8 のバイト数）: このファイルは約 6KB。CLAUDE.md は、共通部分が約 4KB、「プロジェクト」が約 1KB。超えるなら、足す前に削るか分ける。
 - いま守れていない約束は、守れているものと分けて、既知の穴として書く。
 - 推測でコマンドや合格条件を書かない。
 - 未設定であることを、許可の根拠にしない。
 
 ## 確認コマンド
 
-CI(`.github/workflows/ci.yml`)が PR と `main` で同じものを実行する。
+CI が PR と `main` で同じものを実行する。それぞれの検査の中身は `docs/workflow.md` の「CI」。
 
-- `web/` で `pnpm check`: Biome(lint と format)、`wrangler types --check` と `tsc -b`、Vitest(workerd の中で Worker を動かす)、`vite build`、ビルドに開発用の入口が無いことの確認、`wrangler deploy --dry-run`。通らないもの: 本物の Access と、それが出す JWT の形(テストの JWT は自前の鍵で作る)、本番の D1、実際のデプロイ、ブラウザでの画面の表示(手元では `pnpm dev` と架空のデータで見る)。
-- `agent/` で `gofmt -l .`(何も出なければ合格)、`go vet ./...`、`golangci-lint run ./...`、`go test ./...`。パッケージは CI の `agent-packages`(`packaging/test/`、Docker が要る)。同じジョブが、Ubuntu の実行機で、出荷する unit の制限の下で動かす。通らないもの: 実機の apt、dnf、Docker、`needs-restarting`、RHEL 系での systemd の制限の下での動作。実機の出力は testdata や fixture にして読ませる。
+- `web/` で `pnpm check`。通らないもの: 本物の Access と、それが出す JWT の形(テストの JWT は自前の鍵で作る)、本番の D1、実際のデプロイ、ブラウザでの画面の表示(手元では `pnpm dev` と架空のデータで見る)。
+- `agent/` で `gofmt -l .`(何も出なければ合格)、`go vet ./...`、`golangci-lint run ./...`、`go test ./...`。パッケージは CI の `agent-packages`(`packaging/test/`、Docker が要る)。通らないもの: 実機の apt、dnf、Docker、`needs-restarting`、RHEL 系での systemd の制限の下での動作。実機の出力は testdata や fixture にして読ませる。
 
 ## 正解の根拠と、誤りの表れ方
 

@@ -25,9 +25,9 @@ PR と `main` への push で動かす。
 
 | ジョブ | 内容 |
 |---|---|
-| web | Biome、tsc、Vitest(workerd とローカルの D1)、`vite build`、`wrangler deploy --dry-run` |
+| web | `pnpm check`: Biome(lint と format)、`wrangler types --check` と `tsc -b`、Vitest(workerd とローカルの D1)、`vite build`、ビルドに開発用の入口が無いことの確認、`wrangler deploy --dry-run` |
 | agent | gofmt の確認、go vet、golangci-lint、go test |
-| agent-packages | amd64 と arm64 で、パッケージを作り、入れる・上げる・外すを確かめ、出荷する systemd の unit の制限の下で動かす |
+| agent-packages | amd64 と arm64 で、パッケージを作り、入れる・上げる・外すを確かめ、出荷する systemd の unit の制限の下で動かす(Ubuntu の実行機) |
 | contract | `fixtures/ingest/` の例を、Worker と agent の両方のテストで読む(独立したジョブではなく、web と agent に含める) |
 
 実際のコマンドと、CI では確かめられないものは、`docs/quality.md` の「確認コマンド」にある。
