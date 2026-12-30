@@ -37,7 +37,7 @@ export function ServerDetail() {
 
 	return (
 		<>
-			<p>
+			<p className="back">
 				<Link to="/">← ダッシュボード</Link>
 			</p>
 			<QueryState query={q} title="サーバー" />

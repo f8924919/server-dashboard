@@ -53,6 +53,18 @@ body {
 a {
 	color: var(--link);
 }
+/* 見た目の位置を変えずに、押せる範囲を上下に広げる。 */
+td > a,
+.summary a,
+.back a {
+	display: inline-block;
+	padding: 8px 0;
+	margin: -8px 0;
+}
+.section-nav a {
+	padding: 12px 0;
+	text-decoration: none;
+}
 h1 {
 	font-size: 1.4rem;
 	margin: 0 0 12px;
@@ -311,10 +323,6 @@ main {
 	border-bottom: 1px solid var(--hairline);
 	font-size: 0.9rem;
 }
-.section-nav a {
-	padding: 12px 0;
-	text-decoration: none;
-}
 .detail.card-stale {
 	border: 0;
 }
@@ -511,13 +519,6 @@ td .meter .meter-label {
 	padding-left: 1.4em;
 	color: var(--ink-2);
 	font-size: 0.9rem;
-}
-
-/* 押せる範囲を、行の高さいっぱいに広げる。 */
-td > a {
-	display: inline-block;
-	padding: 8px 0;
-	margin: -8px 0;
 }
 
 /*
