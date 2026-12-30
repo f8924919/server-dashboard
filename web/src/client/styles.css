@@ -22,6 +22,9 @@
 		system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
 	font-size: 15px;
 	line-height: 1.5;
+	/* iPhone の Safari が、幅の広い表の題名などの文字を自動で大きくするのを止める。 */
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
 	background: var(--page);
 	color: var(--ink);
 }
@@ -87,6 +90,8 @@ h2 {
 .num {
 	text-align: right;
 	font-variant-numeric: tabular-nums;
+	/* 数字と単位を 2 行に分けない。 */
+	white-space: nowrap;
 }
 
 .header {
