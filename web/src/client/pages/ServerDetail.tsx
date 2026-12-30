@@ -123,8 +123,12 @@ function Detail({ data }: { data: ServerDetailResponse }) {
 								<thead>
 									<tr>
 										<th scope="col">マウント</th>
-										<th scope="col">使用</th>
-										<th scope="col">容量</th>
+										<th scope="col" className="num">
+											使用
+										</th>
+										<th scope="col" className="num">
+											容量
+										</th>
 										<th scope="col">使用率</th>
 										<th scope="col">inode</th>
 									</tr>
