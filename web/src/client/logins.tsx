@@ -12,7 +12,7 @@ export function LoginsSection({
 }) {
 	const { state, data } = logins;
 	return (
-		<section>
+		<section id="logins">
 			<h2>直近のログイン</h2>
 			<SectionState
 				section={logins}

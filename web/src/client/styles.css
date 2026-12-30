@@ -53,6 +53,18 @@ body {
 a {
 	color: var(--link);
 }
+/* 見た目の位置を変えずに、押せる範囲を上下に広げる。 */
+td > a,
+.summary a,
+.back a {
+	display: inline-block;
+	padding: 8px 0;
+	margin: -8px 0;
+}
+.section-nav a {
+	padding: 12px 0;
+	text-decoration: none;
+}
 h1 {
 	font-size: 1.4rem;
 	margin: 0 0 12px;
@@ -82,7 +94,7 @@ h2 {
 	align-items: center;
 	gap: 16px;
 	flex-wrap: wrap;
-	padding: 10px 20px;
+	padding: 12px 24px;
 	background: var(--surface);
 	border-bottom: 1px solid var(--border);
 }
@@ -97,6 +109,9 @@ h2 {
 	text-decoration: none;
 	color: var(--ink-2);
 	padding: 4px 2px;
+}
+.reload-icon {
+	display: none;
 }
 .header nav a.active {
 	color: var(--ink);
@@ -118,14 +133,14 @@ h2 {
 main {
 	max-width: 1100px;
 	margin: 0 auto;
-	padding: 20px;
+	padding: 24px;
 }
 
 .banner {
 	border: 1px solid var(--critical);
 	border-left-width: 4px;
 	background: var(--surface);
-	padding: 10px 14px;
+	padding: 12px 16px;
 	border-radius: 6px;
 	margin-bottom: 16px;
 }
@@ -174,7 +189,7 @@ main {
 .card {
 	display: block;
 	height: 100%;
-	padding: 14px 16px;
+	padding: 16px;
 	border-radius: 8px;
 	text-decoration: none;
 	color: inherit;
@@ -201,20 +216,20 @@ main {
 .card-meta {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 4px 14px;
+	gap: 4px 16px;
 	color: var(--ink-2);
 	font-size: 0.85rem;
-	margin: 4px 0 10px;
+	margin: 4px 0 12px;
 }
 .card-body {
 	display: grid;
-	gap: 6px;
+	gap: 8px;
 }
 .card-flags {
 	display: flex;
-	gap: 12px;
+	gap: 4px 12px;
 	flex-wrap: wrap;
-	margin-top: 10px;
+	margin: 0 0 12px;
 	font-size: 0.85rem;
 }
 .card-flags:empty {
@@ -235,7 +250,7 @@ main {
 .meter {
 	display: grid;
 	grid-template-columns: 3.2em 1fr 4.6em;
-	gap: 10px;
+	gap: 8px;
 	align-items: center;
 	font-size: 0.85rem;
 }
@@ -277,8 +292,36 @@ main {
 	background: var(--surface);
 	border: 1px solid var(--border);
 	border-radius: 8px;
-	padding: 4px 16px 14px;
+	padding: 16px;
 	margin-top: 12px;
+	/* 目次から飛んだときに、上に張り付いた目次に隠れないようにする。 */
+	scroll-margin-top: 56px;
+}
+.detail section > h2 {
+	margin-top: 0;
+}
+.detail-top {
+	display: grid;
+	gap: 0 12px;
+	/* 中の表の幅で、画面の幅を押し広げない。 */
+	grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 900px) {
+	.detail-top {
+		grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+	}
+}
+.section-nav {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	display: flex;
+	gap: 4px 16px;
+	overflow-x: auto;
+	white-space: nowrap;
+	background: var(--page);
+	border-bottom: 1px solid var(--hairline);
+	font-size: 0.9rem;
 }
 .detail.card-stale {
 	border: 0;
@@ -323,13 +366,13 @@ th {
 	color: var(--ink-2);
 	font-weight: 500;
 	border-bottom: 1px solid var(--hairline);
-	padding: 6px 8px;
+	padding: 8px;
 	/* 幅の狭い画面で、見出しが 1 文字ずつに折れるのを防ぐ。あふれた分は横にスクロールする。 */
 	white-space: nowrap;
 }
 td {
 	border-bottom: 1px solid var(--hairline);
-	padding: 6px 8px;
+	padding: 8px;
 	vertical-align: middle;
 }
 td:first-child,
@@ -341,7 +384,7 @@ th:first-child {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 4px 12px;
-	margin-top: 10px;
+	margin-top: 8px;
 	font-size: 0.85rem;
 }
 .pkg-meta {
@@ -363,6 +406,10 @@ th:first-child {
 	clip-path: inset(50%);
 	white-space: nowrap;
 }
+.filters select {
+	font: inherit;
+	min-height: 32px;
+}
 .filters {
 	border: 0;
 	padding: 0;
@@ -370,7 +417,7 @@ th:first-child {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 8px 20px;
+	gap: 8px 24px;
 	margin-bottom: 12px;
 	font-size: 0.9rem;
 }
@@ -392,7 +439,7 @@ td .meter .meter-label {
 }
 
 .agent-line {
-	margin-top: 10px;
+	margin-top: 8px;
 	font-size: 0.85rem;
 }
 /* プロジェクトごとの表で、列の幅をそろえる。狭い画面では、縦に潰さず横にスクロールする。 */
@@ -415,7 +462,7 @@ td .meter .meter-label {
 	white-space: nowrap;
 }
 .updates-table td:first-child > * + * {
-	margin-left: 6px;
+	margin-left: 8px;
 }
 .settings-table input {
 	width: 100%;
@@ -430,8 +477,8 @@ td .meter .meter-label {
 .settings-table button,
 .register-form button {
 	font: inherit;
-	padding: 2px 10px;
-	margin-right: 6px;
+	padding: 4px 12px;
+	margin-right: 8px;
 	border-radius: 6px;
 	border: 1px solid var(--border);
 	background: var(--surface);
@@ -452,7 +499,7 @@ td .meter .meter-label {
 }
 .register-form input {
 	font: inherit;
-	padding: 4px 6px;
+	padding: 4px 8px;
 	min-width: 16em;
 }
 .field-hint {
@@ -466,7 +513,7 @@ td .meter .meter-label {
 .form-error {
 	color: var(--critical-ink);
 	white-space: normal;
-	margin: 6px 0 0;
+	margin: 8px 0 0;
 }
 .steps {
 	padding-left: 1.4em;
@@ -497,13 +544,34 @@ td .meter .meter-label {
 
 @media (max-width: 600px) {
 	main {
-		padding: 12px;
+		padding: 16px;
 	}
 	.cards {
 		grid-template-columns: 1fr;
 	}
+	/* 1 段に収める。アプリ名とメールアドレスは出さない。 */
 	.header {
-		padding: 10px 12px;
-		gap: 10px;
+		padding: 0 16px;
+		flex-wrap: nowrap;
+	}
+	.app-name,
+	.me,
+	.reload-text {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+	.header nav a {
+		padding: 12px 4px;
+	}
+	.reload-icon {
+		display: inline;
+	}
+	.header .reload {
+		min-width: 44px;
+		min-height: 40px;
 	}
 }

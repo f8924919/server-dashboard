@@ -37,7 +37,7 @@ export function ServerDetail() {
 
 	return (
 		<>
-			<p>
+			<p className="back">
 				<Link to="/">← ダッシュボード</Link>
 			</p>
 			<QueryState query={q} title="サーバー" />
@@ -66,112 +66,118 @@ function Detail({ data }: { data: ServerDetailResponse }) {
 						<ErrorFlag count={s.error_count} />
 					</div>
 
-					<section>
-						<h2>基本情報</h2>
-						<dl className="facts">
-							<dt>ホスト名</dt>
-							<dd>{s.hostname}</dd>
-							<dt>OS</dt>
-							<dd>{s.os}</dd>
-							<dt>カーネル</dt>
-							<dd>
-								{s.kernel} ({s.arch})
-							</dd>
-							<dt>稼働時間</dt>
-							<dd>{duration(s.uptime_sec)}</dd>
-							<dt>エージェント</dt>
-							<dd>
-								<AgentFact
-									current={s.agent_version}
-									update={s.agent_update}
-									release={data.agent_release}
-								/>
-							</dd>
-							<dt>最終受信</dt>
-							<dd>
-								{dateTime(s.received_at)}({relativeTime(s.received_at)})
-							</dd>
-							<dt>収集時刻</dt>
-							<dd>{dateTime(s.collected_at)}(サーバーの時計)</dd>
-							<dt>時計</dt>
-							<dd>
-								<ClockFact snapshot={s} />
-							</dd>
-							<dt>自動更新</dt>
-							<dd>{autoUpdatesText(s.auto_updates)}</dd>
-						</dl>
-					</section>
+					<SectionNav hasErrors={s.errors.length > 0} />
 
-					<section>
-						<h2>リソース</h2>
-						<div className="resources">
-							<Meter label="CPU" value={s.cpu_percent / 100} />
-							<Meter
-								label="メモリ"
-								value={ratio(s.mem_used_bytes, s.mem_total_bytes)}
-								detail={`${bytes(s.mem_used_bytes)} / ${bytes(s.mem_total_bytes)}`}
-							/>
-							<Swap total={s.swap_total_bytes} used={s.swap_used_bytes} />
-							<p>
-								ロードアベレージ: {s.load.map((l) => l.toFixed(2)).join(" / ")}
-								<span className="muted">(1 / 5 / 15 分)</span>
-							</p>
-						</div>
-						<div className="table-wrap">
-							<table>
-								<caption>ディスク</caption>
-								<thead>
-									<tr>
-										<th scope="col">マウント</th>
-										<th scope="col" className="num">
-											使用
-										</th>
-										<th scope="col" className="num">
-											容量
-										</th>
-										<th scope="col">使用率</th>
-										<th scope="col">inode</th>
-									</tr>
-								</thead>
-								<tbody>
-									{s.disks.length === 0 ? (
+					<div className="detail-top">
+						<section id="basic">
+							<h2>基本情報</h2>
+							<dl className="facts">
+								<dt>ホスト名</dt>
+								<dd>{s.hostname}</dd>
+								<dt>OS</dt>
+								<dd>{s.os}</dd>
+								<dt>カーネル</dt>
+								<dd>
+									{s.kernel} ({s.arch})
+								</dd>
+								<dt>稼働時間</dt>
+								<dd>{duration(s.uptime_sec)}</dd>
+								<dt>エージェント</dt>
+								<dd>
+									<AgentFact
+										current={s.agent_version}
+										update={s.agent_update}
+										release={data.agent_release}
+									/>
+								</dd>
+								<dt>最終受信</dt>
+								<dd>
+									{dateTime(s.received_at)}({relativeTime(s.received_at)})
+								</dd>
+								<dt>収集時刻</dt>
+								<dd>{dateTime(s.collected_at)}(サーバーの時計)</dd>
+								<dt>時計</dt>
+								<dd>
+									<ClockFact snapshot={s} />
+								</dd>
+								<dt>自動更新</dt>
+								<dd>{autoUpdatesText(s.auto_updates)}</dd>
+							</dl>
+						</section>
+
+						<section id="resources">
+							<h2>リソース</h2>
+							<div className="resources">
+								<Meter label="CPU" value={s.cpu_percent / 100} />
+								<Meter
+									label="メモリ"
+									value={ratio(s.mem_used_bytes, s.mem_total_bytes)}
+									detail={`${bytes(s.mem_used_bytes)} / ${bytes(s.mem_total_bytes)}`}
+								/>
+								<Swap total={s.swap_total_bytes} used={s.swap_used_bytes} />
+								<p>
+									ロードアベレージ:{" "}
+									{s.load.map((l) => l.toFixed(2)).join(" / ")}
+									<span className="muted">(1 / 5 / 15 分)</span>
+								</p>
+							</div>
+							<div className="table-wrap">
+								<table>
+									<caption>ディスク</caption>
+									<thead>
 										<tr>
-											<td colSpan={5} className="muted">
-												ディスクの情報がありません。
-											</td>
+											<th scope="col">マウント</th>
+											<th scope="col" className="num">
+												使用
+											</th>
+											<th scope="col" className="num">
+												容量
+											</th>
+											<th scope="col">使用率</th>
+											<th scope="col">inode</th>
 										</tr>
-									) : (
-										s.disks.map((d) => (
-											<tr key={d.mount}>
-												<td className="mono">{d.mount}</td>
-												<td className="num">{bytes(d.used_bytes)}</td>
-												<td className="num">{bytes(d.total_bytes)}</td>
-												<td>
-													<Meter
-														label={`${d.mount} の使用率`}
-														value={ratio(d.used_bytes, d.total_bytes)}
-													/>
-												</td>
-												<td>
-													<Meter
-														label={`${d.mount} の inode の使用率`}
-														value={
-															d.inodes_total === null || d.inodes_used === null
-																? null
-																: ratio(d.inodes_used, d.inodes_total)
-														}
-													/>
+									</thead>
+									<tbody>
+										{s.disks.length === 0 ? (
+											<tr>
+												<td colSpan={5} className="muted">
+													ディスクの情報がありません。
 												</td>
 											</tr>
-										))
-									)}
-								</tbody>
-							</table>
-						</div>
-					</section>
+										) : (
+											s.disks.map((d) => (
+												<tr key={d.mount}>
+													<td className="mono">{d.mount}</td>
+													<td className="num">{bytes(d.used_bytes)}</td>
+													<td className="num">{bytes(d.total_bytes)}</td>
+													<td>
+														<Meter
+															label={`${d.mount} の使用率`}
+															value={ratio(d.used_bytes, d.total_bytes)}
+														/>
+													</td>
+													<td>
+														<Meter
+															label={`${d.mount} の inode の使用率`}
+															value={
+																d.inodes_total === null ||
+																d.inodes_used === null
+																	? null
+																	: ratio(d.inodes_used, d.inodes_total)
+															}
+														/>
+													</td>
+												</tr>
+											))
+										)}
+									</tbody>
+								</table>
+							</div>
+						</section>
+					</div>
 
 					{s.errors.length > 0 && (
-						<section>
+						<section id="errors">
 							<h2>収集エラー</h2>
 							<div className="table-wrap">
 								<table>
@@ -196,20 +202,44 @@ function Detail({ data }: { data: ServerDetailResponse }) {
 						</section>
 					)}
 
-					<NetworkSection network={s.network} errors={s.errors} />
-
-					<ListenersSection listeners={s.listeners} errors={s.errors} />
-
-					<LoginsSection logins={s.logins} errors={s.errors} />
+					<SystemdSection systemd={s.systemd} errors={s.errors} />
 
 					<PackagesSection packages={s.packages} errors={s.errors} />
 
 					<ContainersSection containers={s.containers} errors={s.errors} />
 
-					<SystemdSection systemd={s.systemd} errors={s.errors} />
+					<ListenersSection listeners={s.listeners} errors={s.errors} />
+
+					<NetworkSection network={s.network} errors={s.errors} />
+
+					<LoginsSection logins={s.logins} errors={s.errors} />
 				</>
 			)}
 		</article>
+	);
+}
+
+/** 欄へ飛ぶ目次。並びは画面の並びと同じ。 */
+function SectionNav({ hasErrors }: { hasErrors: boolean }) {
+	const items: [id: string, label: string][] = [
+		["basic", "基本情報"],
+		["resources", "リソース"],
+		...(hasErrors ? [["errors", "収集エラー"] as [string, string]] : []),
+		["systemd", "systemd"],
+		["packages", "パッケージ"],
+		["containers", "コンテナ"],
+		["listeners", "ポート"],
+		["network", "ネットワーク"],
+		["logins", "ログイン"],
+	];
+	return (
+		<nav className="section-nav" aria-label="この画面の欄">
+			{items.map(([id, label]) => (
+				<a key={id} href={`#${id}`}>
+					{label}
+				</a>
+			))}
+		</nav>
 	);
 }
 

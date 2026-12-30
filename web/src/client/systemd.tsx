@@ -34,7 +34,7 @@ export function SystemdSection({
 	const { state, data } = systemd;
 	const reasons = errors.filter((e) => e.source === "systemd");
 	return (
-		<section>
+		<section id="systemd">
 			<h2>systemd</h2>
 			{state === "not_collected" && (
 				<p className="muted">

@@ -89,7 +89,7 @@ export function PackagesSection({
 		(e) => e.source === "apt" || e.source === "dnf",
 	);
 	return (
-		<section>
+		<section id="packages">
 			<h2>パッケージ</h2>
 			{state === "not_collected" && (
 				<p className="muted">

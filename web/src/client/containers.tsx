@@ -179,7 +179,7 @@ export function ContainersSection({
 	const { state, data } = containers;
 	const reasons = errors.filter((e) => e.source === "docker");
 	return (
-		<section>
+		<section id="containers">
 			<h2>コンテナ</h2>
 			{state === "not_collected" && (
 				<p className="muted">

@@ -88,6 +88,13 @@ function ServerCard({ server }: { server: ServerSummary }) {
 							最終受信 {relativeTime(s.received_at)}
 						</span>
 					</div>
+					<div className="card-flags">
+						<RebootFlag value={s.reboot_required} />
+						<SystemdFlag systemd={s.systemd} />
+						<ClockFlag snapshot={s} />
+						<InodeFlag value={s.inode_used_max_ratio} />
+						<ErrorFlag count={s.error_count} />
+					</div>
 					<div className="card-body">
 						<Meter label="CPU" value={s.cpu_percent / 100} />
 						<Meter
@@ -99,13 +106,6 @@ function ServerCard({ server }: { server: ServerSummary }) {
 					<PackagesLine packages={s.packages} />
 					<ContainersLine containers={s.containers} />
 					<AgentLine current={s.agent_version} update={s.agent_update} />
-					<div className="card-flags">
-						<RebootFlag value={s.reboot_required} />
-						<SystemdFlag systemd={s.systemd} />
-						<ClockFlag snapshot={s} />
-						<InodeFlag value={s.inode_used_max_ratio} />
-						<ErrorFlag count={s.error_count} />
-					</div>
 				</>
 			) : (
 				<p className="card-meta">まだ一度も受信していません。</p>

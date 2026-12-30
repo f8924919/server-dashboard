@@ -18,7 +18,7 @@ export function NetworkSection({
 }) {
 	const { state, data } = network;
 	return (
-		<section>
+		<section id="network">
 			<h2>ネットワーク</h2>
 			<SectionState
 				section={network}
