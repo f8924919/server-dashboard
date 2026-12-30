@@ -38,10 +38,18 @@ export function NetworkSection({
 										<th scope="col">インターフェース</th>
 										<th scope="col">状態</th>
 										<th scope="col">IP アドレス</th>
-										<th scope="col">受信</th>
-										<th scope="col">送信</th>
-										<th scope="col">エラー</th>
-										<th scope="col">破棄</th>
+										<th scope="col" className="num">
+											受信
+										</th>
+										<th scope="col" className="num">
+											送信
+										</th>
+										<th scope="col" className="num">
+											エラー
+										</th>
+										<th scope="col" className="num">
+											破棄
+										</th>
 									</tr>
 								</thead>
 								<tbody>
