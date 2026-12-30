@@ -48,7 +48,12 @@ function Header() {
 				onClick={() => qc.invalidateQueries()}
 				disabled={fetching}
 			>
-				{fetching ? "読み込み中…" : "再読み込み"}
+				<span className="reload-icon" aria-hidden="true">
+					↻
+				</span>
+				<span className="reload-text">
+					{fetching ? "読み込み中…" : "再読み込み"}
+				</span>
 			</button>
 			<span className="me muted">{me.data?.email ?? ""}</span>
 		</header>
