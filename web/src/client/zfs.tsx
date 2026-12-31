@@ -58,8 +58,9 @@ export function ZfsSection({
 									</tr>
 								</thead>
 								<tbody>
-									{data.items.map((p) => (
-										<tr key={p.name}>
+									{data.items.map((p, i) => (
+										// biome-ignore lint/suspicious/noArrayIndexKey: 並びは送られた順で固定
+										<tr key={`${i} ${p.name}`}>
 											<td className="mono">{p.name}</td>
 											<td>
 												{poolVerdict(p.state) === "bad" ? (

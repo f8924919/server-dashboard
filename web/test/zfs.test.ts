@@ -175,7 +175,9 @@ it("受信したプールの異常を通知し、知らない状態の文字は�
 		),
 	);
 	const s = await server();
-	await s.ingest(pools(boot, tank("DEGRADED"), { name: "b", state: "<@1>" }));
+	// 同じ名前が重なったら、異常な方を知らせる。
+	const b = { name: "b", state: "<@1>" };
+	await s.ingest(pools(boot, tank("DEGRADED"), b, tank("ONLINE")));
 	const sent: string[] = [];
 	await runNotify(
 		env.DB,

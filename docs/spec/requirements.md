@@ -26,7 +26,7 @@ MVP の後に足したもの:
 
 | # | 機能 | 内容 |
 |---|---|---|
-| R7 | 通知 | Stale、失敗した unit、コンテナの unhealthy、ディスクと inode の使用率を、状態が変わったときに Discord に送る。1 日 1 回のまとめも送る(`notifications.md`)。設定しなければ送らない |
+| R7 | 通知 | Stale、失敗した unit、コンテナの unhealthy、ディスクと inode の使用率、ZFS のプールの異常を、状態が変わったときに Discord に送る。1 日 1 回のまとめも送る(`notifications.md`)。設定しなければ送らない |
 
 ### フェーズ 2 以降(候補)
 

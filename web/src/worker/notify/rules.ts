@@ -156,16 +156,20 @@ export function observe(server: NotifyServer): Observations {
 				(p) => typeof p.name === "string" && typeof p.state === "string",
 			)
 		) {
+			const isBad = (p: Obj) => poolVerdict(p.state as string) === "bad";
 			out.set("pool", {
 				at: snap.zfsPoolsOkAt,
+				// 同じ名前が重なったら(正常な ZFS では起きない)、異常な方を採る。
 				seen: new Map(
-					items.map((p) => [
-						normalize(p.name as string),
-						{
-							verdict: poolVerdict(p.state as string),
-							detail: knownBadState(p.state as string),
-						},
-					]),
+					[...items.filter((p) => !isBad(p)), ...items.filter(isBad)].map(
+						(p) => [
+							normalize(p.name as string),
+							{
+								verdict: poolVerdict(p.state as string),
+								detail: knownBadState(p.state as string),
+							},
+						],
+					),
 				),
 				// 壊れて読み込めなくなったプールも、一覧から消える。
 				absent: "unknown",
