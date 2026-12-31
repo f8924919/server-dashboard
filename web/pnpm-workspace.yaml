@@ -5,3 +5,6 @@ onlyBuiltDependencies:
 # 脆弱性(GHSA-67mh-4wv8-2f99、0.24.2 以下)の無い版にそろえる。
 overrides:
   "@esbuild-kit/core-utils>esbuild": ^0.25.0
+  # Cloudflare の道具(miniflare、vite-plugin)が ws を 8.23.1 に固定している。
+  # 脆弱性(GHSA-w7p6-25gg-jppr、GHSA-25qv-j4h4-x525)の無い版にそろえる。道具の側が上がったら外す。
+  ws: ^8.23.4
