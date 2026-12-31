@@ -4,4 +4,6 @@ export const CRONS = {
 	pruneMetrics: "17 18 * * *",
 	/** 毎時、コンテナのイメージをレジストリと照らし、エージェントの Release を確かめる(hourly.ts)。 */
 	imageChecks: "41 * * * *",
+	/** 10 分ごと、状態の変化を Discord に送る(notify/run.ts)。ほかの 2 つと同じ分にしない。 */
+	notify: "6,16,26,36,46,56 * * * *",
 } as const;

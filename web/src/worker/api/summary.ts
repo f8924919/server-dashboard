@@ -36,7 +36,9 @@ function parse(text: string): unknown {
 
 const FAILED = { state: "failed", data: null } as const;
 
-export function summarizePackages(row: SnapshotRow): PackagesSummary {
+export function summarizePackages(
+	row: Pick<SnapshotRow, "packagesState" | "packages" | "packagesOkAt">,
+): PackagesSummary {
 	if (row.packagesState === "not_collected") {
 		return { state: "not_collected", data: null };
 	}

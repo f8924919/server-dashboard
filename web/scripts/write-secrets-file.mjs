@@ -10,6 +10,7 @@ const NAMES = ["ACCESS_TEAM_DOMAIN", "ACCESS_AUD", "OPERATOR_EMAILS"];
 const OPTIONAL_GROUPS = [
 	["DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"],
 	["GH_RELEASES_TOKEN"],
+	["DISCORD_WEBHOOK_URL"],
 ];
 
 const value = (n) => (process.env[n] ?? "").trim();

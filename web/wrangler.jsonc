@@ -25,7 +25,9 @@
 	"secrets": {
 		"required": ["ACCESS_TEAM_DOMAIN", "ACCESS_AUD", "OPERATOR_EMAILS"]
 	},
-	// 値の意味は src/worker/cron.ts。1 日 1 回の metrics の削除と、毎時のレジストリの照合。
-	"triggers": { "crons": ["17 18 * * *", "41 * * * *"] },
+	// 値の意味は src/worker/cron.ts。1 日 1 回の metrics の削除、毎時のレジストリの照合、10 分ごとの通知。
+	"triggers": {
+		"crons": ["17 18 * * *", "41 * * * *", "6,16,26,36,46,56 * * * *"]
+	},
 	"observability": { "enabled": true }
 }

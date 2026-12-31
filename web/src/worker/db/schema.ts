@@ -10,6 +10,10 @@ import {
 } from "drizzle-orm/sqlite-core";
 import type { AgentReleaseError } from "../../shared/api";
 
+/** サーバーごとの、通知するもの(docs/spec/notifications.md)。no_stale は Stale 以外。 */
+export const NOTIFY_CHOICES = ["all", "no_stale", "off"] as const;
+export type NotifyChoice = (typeof NOTIFY_CHOICES)[number];
+
 /** 登録済みのサーバー。Access の Service Token の Client ID で、取り込みの送り手を決める。 */
 export const servers = sqliteTable("servers", {
 	id: text("id").primaryKey(),
@@ -17,6 +21,7 @@ export const servers = sqliteTable("servers", {
 	accessClientId: text("access_client_id").notNull().unique(),
 	enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
 	createdAt: text("created_at").notNull(),
+	notify: text("notify", { enum: NOTIFY_CHOICES }).notNull().default("all"),
 });
 
 export type Server = typeof servers.$inferSelect;
@@ -292,3 +297,77 @@ export const agentRelease = sqliteTable(
 );
 
 export type AgentRelease = typeof agentRelease.$inferSelect;
+
+export const ALERT_KINDS = [
+	"stale",
+	"unit",
+	"container",
+	"disk",
+	"inode",
+] as const;
+export type AlertKind = (typeof ALERT_KINDS)[number];
+
+/**
+ * 通知の対象ごとの状態(docs/spec/notifications.md)。Cron が書く。
+ * 外部キーにしない。この表を知らない前の版のコードに戻したとき、サーバーの削除が外部キーで失敗するため。
+ */
+export const alerts = sqliteTable(
+	"alerts",
+	{
+		serverId: text("server_id").notNull(),
+		kind: text("kind", { enum: ALERT_KINDS }).notNull(),
+		/** unit、コンテナ、マウントの名前。stale は空。 */
+		target: text("target").notNull(),
+		/** 異常が続いているか。 */
+		open: integer("open", { mode: "boolean" }).notNull(),
+		/** 今か、最後の異常の始まり。 */
+		since: text("since").notNull(),
+		/** 異常が続いている間に、正常に見え始めた受信の時刻。異常に見えたら NULL に戻す。 */
+		goodAt: text("good_at"),
+		/** 送り先に、最後に異常と伝えたか。open との差が、次に送るもの。 */
+		told: integer("told", { mode: "boolean" }).notNull(),
+		/** 発生を最後に送った時刻。 */
+		sentAt: text("sent_at"),
+		/** 伝えないまま解消した回数。まとめに載せたら引く。 */
+		suppressed: integer("suppressed").notNull(),
+	},
+	(t) => [primaryKey({ columns: [t.serverId, t.kind, t.target] })],
+);
+
+export type Alert = typeof alerts.$inferSelect;
+
+/** 送信の失敗の区分。 */
+export const NOTIFY_ERRORS = [
+	"rejected",
+	"unauthorized",
+	"not_found",
+	"rate_limited",
+	"http",
+	"network",
+	"timeout",
+] as const;
+export type NotifyError = (typeof NOTIFY_ERRORS)[number];
+
+/** 通知の Cron の状態。1 行だけ。Webhook を設定していない間は行が無い。 */
+export const notifyState = sqliteTable(
+	"notify_state",
+	{
+		id: integer("id").primaryKey(),
+		startedAt: text("started_at").notNull(),
+		lastRunAt: text("last_run_at").notNull(),
+		lastSentAt: text("last_sent_at"),
+		/** まとめを済ませた最後の日(日本時間 8 時で区切る)。 */
+		digestDate: text("digest_date").notNull(),
+		/** 最後の送信の失敗の区分。送れたら NULL。 */
+		error: text("error", { enum: NOTIFY_ERRORS }),
+		/** 送ろうとして、結果を書けていない回数。 */
+		unconfirmed: integer("unconfirmed").notNull(),
+		/** この時刻までは送らない。 */
+		nextSendAt: text("next_send_at"),
+		/** 使えなくなった Webhook の指紋。URL が変わるまで送らない。 */
+		blocked: text("blocked"),
+	},
+	(t) => [check("notify_state_single_row", sql`${t.id} = 1`)],
+);
+
+export type NotifyState = typeof notifyState.$inferSelect;

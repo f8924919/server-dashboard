@@ -161,7 +161,7 @@ export async function applyServerChange(
 export const deleteInput = z.strictObject({});
 
 /**
- * 無効のサーバーを、snapshot と metrics ごと消し、記録を足す。1 つの batch(トランザクション)で行う。
+ * 無効のサーバーを、snapshot、metrics、alerts ごと消し、記録を足す。1 つの batch(トランザクション)で行う。
  * どの文も「その id の行が、読んだ値(before)のまま無効で残っている」ことを条件にする。
  * 外部キーのため子の行を先に消す。戻り値は、消した servers の行の数(0 なら同時の変更)。
  */
@@ -180,6 +180,9 @@ export async function applyServerDelete(
 		after: null,
 	});
 	const results = await d1.batch([
+		d1
+			.prepare(`DELETE FROM alerts WHERE server_id = ? AND EXISTS (${still})`)
+			.bind(id, ...key),
 		d1
 			.prepare(`DELETE FROM metrics WHERE server_id = ? AND EXISTS (${still})`)
 			.bind(id, ...key),
@@ -200,7 +203,7 @@ export async function applyServerDelete(
 			)
 			.bind(now.toISOString(), actor, id, detail),
 	]);
-	return results[2]?.meta.changes ?? 0;
+	return results[3]?.meta.changes ?? 0;
 }
 
 const isUniqueClientId = (e: unknown) =>
