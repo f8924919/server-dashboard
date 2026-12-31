@@ -57,7 +57,8 @@ def arc_size():
 
 
 if case == "online":
-    # 送った値は、ARC を実際に空けた後の使用量に近いこと。
+    # 送った値が、ARC を実際に空けて減った分だけ、引かれていること。引きすぎて、空けた後の使用量を下回らないこと。
+    # 空けると ARC のほか(slab など)も減るので、空けた後の使用量との一致は見ない。
     before, arc = meminfo(), arc_size()
     with open("/proc/sys/vm/drop_caches", "w", encoding="ascii") as f:
         f.write("3")
@@ -66,5 +67,6 @@ if case == "online":
     print(f"mem: before={before >> 20} arc={arc >> 20} freed={freed >> 20} after={after >> 20} sent={sent >> 20} (MiB)")
     check(freed > 400 << 20, "ARC が空かない(検査の前提)")
     check(before - after > 300 << 20, "MemAvailable が ARC を空きに数えている(引く必要が無い)")
-    check(abs(sent - after) < 200 << 20, "メモリの使用量")
+    check(abs(before - sent - freed) < 100 << 20, "引いた分が、空いた ARC と違う")
+    check(sent > after - (100 << 20), "引きすぎている")
 print(f"check-zfs({case}): OK")

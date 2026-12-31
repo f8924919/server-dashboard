@@ -54,6 +54,9 @@ check() {
 	"$START" dry-run >"$OUT/$1.json"
 	python3 -I "$HERE/check-zfs.py" "$1" "$OUT/$1.json"
 }
+# ZFS のほかのキャッシュは先に空けておく。
+sync
+echo 3 >/proc/sys/vm/drop_caches
 cat /mnt/tank/data/cache >/dev/null
 check online
 
@@ -120,8 +123,9 @@ systemctl reset-failed server-agent.service || true
 rm /run/systemd/system/server-agent.service /run/systemd/system/server-agent.timer /usr/local/bin/midclt /etc/version
 systemctl daemon-reload
 zpool destroy tank
-modprobe -r zfs
+# zfs-zed がモジュールを使っているので、パッケージから外す。
 apt-get purge -y zfsutils-linux >/dev/null
+modprobe -r zfs
 if command -v zfs >/dev/null; then fail "zfs コマンドが残っている"; fi
 userdel server-agent
 rm -r /root/server-agent
