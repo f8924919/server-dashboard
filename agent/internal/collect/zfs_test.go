@@ -102,7 +102,7 @@ func TestZFSDisksPerPool(t *testing.T) {
 
 func TestZFSDiskNames(t *testing.T) {
 	for _, c := range []struct{ mountpoint, want string }{
-		{"/mnt/tank", "/mnt/tank"}, {"none", "tank"}, {"legacy", "tank"}, {"-", "tank"},
+		{"/mnt/tank", "/mnt/tank"}, {"none", "tank"}, {"legacy", "tank"}, {"-", "tank"}, {"/", "tank"},
 	} {
 		sys, _ := nasSystem(t, bothOnline(), map[string]zfsReply{
 			"boot-pool": okReply("boot-pool\t1\t1\t/boot-pool\n"), "tank": okReply("tank\t1\t1\t" + c.mountpoint + "\n"),
@@ -241,6 +241,7 @@ func TestZFSPoolsNone(t *testing.T) {
 
 func TestMemoryWithoutARC(t *testing.T) {
 	sys, _ := fakeSystem(t, "ubuntu")
+	sys.HasCommand = func(name string) bool { return name == "zfs" }
 	base, err := readMemory(sys)
 	if err != nil {
 		t.Fatal(err)
@@ -259,6 +260,22 @@ func TestMemoryWithoutARC(t *testing.T) {
 		write(t, filepath.Join(sys.Proc, "spl/kstat/zfs/arcstats"), c.text)
 		if m, err := readMemory(sys); err != nil || m.used != c.want || m.total != base.total {
 			t.Errorf("%s: used = %d、want %d(%v)", c.name, m.used, c.want, err)
+		}
+	}
+}
+
+// LXC の中では、ホスト全体の ARC が見える。zfs コマンドが無ければ、メモリの値を変えない。
+func TestMemoryKeepsARCWithoutCommand(t *testing.T) {
+	sys, _ := fakeSystem(t, "ubuntu")
+	base, err := readMemory(sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(sys.Proc, "spl/kstat/zfs/arcstats"), "c_min 4 1073741824\nsize 4 34359738368\n")
+	for name, has := range map[string]func(string) bool{"無い": func(string) bool { return false }, "分からない": nil} {
+		sys.HasCommand = has
+		if m, err := readMemory(sys); err != nil || m.used != base.used {
+			t.Errorf("zfs コマンドが%s: used = %d、want %d(%v)", name, m.used, base.used, err)
 		}
 	}
 }

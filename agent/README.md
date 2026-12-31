@@ -91,7 +91,7 @@ TrueNAS(25.10 で確かめる)では apt でパッケージを入れられない
 1. TrueNAS の画面の Credentials → Users で、ユーザーを作ります。シェルで `useradd` を使うと、設定に残らず消えます。
 
    - Username は `server-agent`。Create New Primary Group(同じ名前の主グループ)を選びます。
-   - パスワードは無効にし、Shell は `nologin`。SMB、TrueNAS の画面へのアクセス、SSH、sudo は与えません。
+   - Disable Password を選びます。SMB Access、TrueNAS Access、Shell Access、SSH Access のどれにもチェックしません(シェルは自動で `nologin` になります)。sudo も与えません。
 
 2. 手元の PC か TrueNAS のシェルで、`server-agent-X.Y.Z-truenas-amd64.tar.gz` を取り、「導入」の 2 と同じように確かめます。
 
@@ -133,6 +133,7 @@ TrueNAS(25.10 で確かめる)では apt でパッケージを入れられない
 7. 画面の System → Advanced Settings → Init/Shutdown Scripts で、起動のたびに動くようにします。Type は Command、Command は `/root/server-agent/start.sh`、When は Post Init。これを忘れると、再起動の後に動きません(Stale になります)。
 
 - 更新: 2 と 3 の 1 つ目で新しい版を展開し、6 を行います。設定は上書きされません。前の版に戻すときも同じです。
+- `dry-run` の出力(ログインの接続元や、待ち受けているポートを含みます。Token は含みません)は、TrueNAS の journal にも残ります。
 - 動かないとき: `sudo journalctl -t server-agent -n 20`。Init Script の失敗は TrueNAS の画面に出ないので、`start.sh` は理由をここに書きます。
 - 外すとき: 画面で Init Script を消し、`sudo systemctl stop server-agent.timer` で止め、`/root/server-agent` とユーザーを消し、Service Token を失効させます。`/run` の unit は再起動で消えます。
 - TrueNAS のアップデートの前の版で起動し直すと、`/root` もそのときの中身に戻ります。

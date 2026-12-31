@@ -163,7 +163,7 @@ func zfsPoolUsage(ctx context.Context, sys System, pool string, isRoot bool) (pa
 	switch {
 	case isRoot:
 		d.Mount = "/"
-	case strings.HasPrefix(f[3], "/"):
+	case strings.HasPrefix(f[3], "/") && f[3] != "/": // `/` は、別のプールのマウント。同じ名前にしない
 		d.Mount = f[3]
 	}
 	return d, nil
@@ -198,8 +198,12 @@ func runWithin(ctx context.Context, sys System, d time.Duration, name string, ar
 }
 
 // arcReclaimable は、ZFS のキャッシュ(ARC)のうち、要るときに空けられる大きさ(バイト)を返す。
-// カーネルの MemAvailable は ARC を空きに数えないので、使用量から引く。ZFS が無いか、読めなければ 0。
+// カーネルの MemAvailable は ARC を空きに数えないので、使用量から引く。ZFS を使っていないか、読めなければ 0。
+// LXC の中では、メモリはコンテナの値なのに、ARC はホスト全体の値が見える。引いてはいけない。
 func arcReclaimable(sys System) uint64 {
+	if !hasZFS(sys) {
+		return 0
+	}
 	b, err := os.ReadFile(filepath.Join(zfsKstat(sys), "arcstats"))
 	if err != nil {
 		return 0

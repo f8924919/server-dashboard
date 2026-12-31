@@ -19,7 +19,8 @@ apt-get install -y zfsutils-linux dmsetup >/dev/null
 modprobe zfs
 
 # tank: ミラーに、データセット 2 つ、zvol、消したファイルのスナップショット。susp: 後で入出力を失敗させる。
-truncate -s 1G "$IMG/a" "$IMG/b" "$IMG/s"
+truncate -s 2G "$IMG/a" "$IMG/b"
+truncate -s 1G "$IMG/s"
 zpool create -f -O mountpoint=/mnt/tank -O compression=off tank mirror "$IMG/a" "$IMG/b"
 zfs create tank/data
 zfs create -o mountpoint=/mnt/ix tank/ix-apps
@@ -27,6 +28,9 @@ zfs create -V 128M tank/vol
 head -c 100M /dev/urandom >/mnt/tank/data/f
 zfs snapshot tank/data@s
 rm /mnt/tank/data/f
+# キャッシュ(ARC)に 600 MB を載せる。下限を下げて、空けられる分ができるようにする。
+echo $((64 << 20)) >/sys/module/zfs/parameters/zfs_arc_min
+head -c 600M /dev/urandom >/mnt/tank/data/cache
 LOOP=$(losetup --find --show "$IMG/s")
 SECTORS=$(blockdev --getsz "$LOOP")
 echo "0 $SECTORS linear $LOOP 0" | dmsetup create zfs-susp
@@ -50,6 +54,7 @@ check() {
 	"$START" dry-run >"$OUT/$1.json"
 	python3 -I "$HERE/check-zfs.py" "$1" "$OUT/$1.json"
 }
+cat /mnt/tank/data/cache >/dev/null
 check online
 
 zpool offline tank "$IMG/a"
@@ -85,6 +90,7 @@ if zfs list tank/evil >/dev/null 2>&1; then fail "データセットを作れた
 if setpriv --reuid=nobody --regid=nogroup --clear-groups cat /root/server-agent/config.json 2>/dev/null; then
 	fail "ほかのユーザーが設定を読めた"
 fi
+[ "$(stat -c '%a %U:%G' /root/server-agent)" = "700 root:root" ] || fail "ディレクトリの権限が違う"
 [ "$(stat -c '%a %U:%G' /root/server-agent/config.json)" = "600 server-agent:server-agent" ] || fail "設定の権限が違う"
 
 # 送信まで進むこと。起動のたびに動かす、続けて動かす、/run の unit が消えた後(再起動とアップデートの後)に動かす。
@@ -114,6 +120,9 @@ systemctl reset-failed server-agent.service || true
 rm /run/systemd/system/server-agent.service /run/systemd/system/server-agent.timer /usr/local/bin/midclt /etc/version
 systemctl daemon-reload
 zpool destroy tank
+modprobe -r zfs
+apt-get purge -y zfsutils-linux >/dev/null
+if command -v zfs >/dev/null; then fail "zfs コマンドが残っている"; fi
 userdel server-agent
 rm -r /root/server-agent
 echo "truenas-test: OK"
