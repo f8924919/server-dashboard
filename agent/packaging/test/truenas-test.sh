@@ -126,6 +126,7 @@ zpool destroy tank
 # zfs-zed がモジュールを使っているので、パッケージから外す。
 apt-get purge -y zfsutils-linux >/dev/null
 modprobe -r zfs
+hash -r # シェルが覚えた、消える前の場所を忘れさせる
 if command -v zfs >/dev/null; then fail "zfs コマンドが残っている"; fi
 userdel server-agent
 rm -r /root/server-agent

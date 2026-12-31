@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+import time
 
 case, path = sys.argv[1:]
 with open(path, encoding="utf-8") as f:
@@ -63,8 +64,13 @@ if case == "online":
     with open("/proc/sys/vm/drop_caches", "w", encoding="ascii") as f:
         f.write("3")
     freed = arc - arc_size()
-    after, sent = meminfo(), p["resources"]["mem_used_bytes"]
-    print(f"mem: before={before >> 20} arc={arc >> 20} freed={freed >> 20} after={after >> 20} sent={sent >> 20} (MiB)")
+    # メモリが返るまでに間があり、ほかのプロセスの増減も混ざるので、しばらく見て、いちばん減ったときの値を採る。
+    after = first = meminfo()
+    for _ in range(20):
+        time.sleep(0.5)
+        after = min(after, meminfo())
+    sent = p["resources"]["mem_used_bytes"]
+    print(f"mem: before={before >> 20} arc={arc >> 20} freed={freed >> 20} after={first >> 20}->{after >> 20} sent={sent >> 20} (MiB)")
     check(freed > 400 << 20, "ARC が空かない(検査の前提)")
     check(before - after > 300 << 20, "MemAvailable が ARC を空きに数えている(引く必要が無い)")
     check(abs(before - sent - freed) < 100 << 20, "引いた分が、空いた ARC と違う")
