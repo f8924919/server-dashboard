@@ -37,6 +37,10 @@ const (
 	MaxAddress        = 64
 	// 待ち受けているポート(listeners)の上限。アドレスの数と長さは、network と同じ MaxAddresses と MaxAddress。
 	MaxListeners = 200
+	// ZFS のプール(zfs_pools)の上限。
+	MaxZFSPools     = 32
+	MaxZFSPoolName  = 256
+	MaxZFSPoolState = 32
 	// MaxTimestamp は、時刻の文字列の上限。
 	MaxTimestamp = 64
 
@@ -317,6 +321,22 @@ func Sanitize(p *Payload) {
 			if l.Container != nil {
 				str(fmt.Sprintf("listeners[%d].container", i), l.Container, MaxString)
 			}
+		}
+	}
+
+	if zp := p.ZFSPools.Value; p.ZFSPools.Present && zp != nil {
+		if zp.Items == nil {
+			zp.Items = []ZFSPool{}
+		}
+		if n := len(zp.Items); n > MaxZFSPools {
+			// 正常なものから減らす。
+			sort.SliceStable(zp.Items, func(i, j int) bool { return zp.Items[i].State != "ONLINE" && zp.Items[j].State == "ONLINE" })
+			zp.Items = zp.Items[:MaxZFSPools]
+			note("zfs_pools", "ZFS のプールが %d 個あったので、異常なものを先に %d 個だけを送る", n, MaxZFSPools)
+		}
+		for i := range zp.Items {
+			str(fmt.Sprintf("zfs_pools[%d].name", i), &zp.Items[i].Name, MaxZFSPoolName)
+			str(fmt.Sprintf("zfs_pools[%d].state", i), &zp.Items[i].State, MaxZFSPoolState)
 		}
 	}
 
@@ -768,6 +788,18 @@ func Validate(p *Payload) error {
 	}
 	if size := bodySize(p); size > MaxBodyBytes {
 		bad("本文が %d バイトで、上限 %d を超える", size, MaxBodyBytes)
+	}
+	if zp := p.ZFSPools.Value; p.ZFSPools.Present && zp != nil {
+		if zp.Items == nil {
+			bad("zfs_pools.items が null")
+		}
+		if len(zp.Items) > MaxZFSPools {
+			bad("zfs_pools.items が %d 個を超える", MaxZFSPools)
+		}
+		for i, z := range zp.Items {
+			strMax(fmt.Sprintf("zfs_pools[%d].name", i), z.Name, MaxZFSPoolName)
+			strMax(fmt.Sprintf("zfs_pools[%d].state", i), z.State, MaxZFSPoolState)
+		}
 	}
 	return errors.Join(errs...)
 }

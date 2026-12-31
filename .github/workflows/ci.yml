@@ -139,6 +139,8 @@ jobs:
         env:
           REQUIRE_LAST: "1"
         run: go test ./...
-      # 実行機に直接入れるので、最後に行う。
+      # 実行機に直接入れるので、最後に行う。TrueNAS 用は、終わったら元に戻す。
+      - name: Run the TrueNAS bundle on real ZFS pools
+        run: sudo packaging/test/truenas-test.sh "$RUNNER_TEMP"/pkg-b/server-agent-*-truenas-${{ matrix.arch }}.tar.gz
       - name: Run under the shipped systemd unit
         run: sudo packaging/test/systemd-test.sh "$RUNNER_TEMP"/pkg-b/server-agent_*_${{ matrix.arch }}.deb "$UBUNTU"

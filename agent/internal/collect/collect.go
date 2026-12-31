@@ -42,6 +42,8 @@ type System struct {
 	// Run は、コマンドを C ロケールで実行する。終了コードが 0 でなくても err は nil で、Output に入る。
 	// 実行できなかった(見つからない、締め切りを過ぎた)ときは err を返す。
 	Run func(ctx context.Context, name string, args ...string) (Output, error)
+	// HasCommand は、コマンドが PATH にあるかを返す。
+	HasCommand func(name string) bool
 	// Sleep は、CPU 使用率の 2 回の読み取りの間に待つ。
 	Sleep func(time.Duration)
 	// Arch は、CPU のアーキテクチャ。
@@ -59,9 +61,15 @@ func Real() System {
 		Addrs:         interfaceAddrs,
 		Sockets:       listeningSockets,
 		Run:           run,
+		HasCommand:    hasCommand,
 		Sleep:         time.Sleep,
 		Arch:          runtime.GOARCH,
 	}
+}
+
+func hasCommand(name string) bool {
+	_, err := exec.LookPath(name)
+	return err == nil
 }
 
 // statfsTimeout は、1 つのマウントの statfs の締め切り。
@@ -194,6 +202,10 @@ func Collect(ctx context.Context, sys System) (Result, error) {
 		return r, fmt.Errorf("os-release: %w", err)
 	}
 	r.Host.OS = osr.prettyName()
+	nas := trueNAS(sys)
+	if nas != "" {
+		r.Host.OS = nas
+	}
 	r.Host.Arch = sys.Arch
 
 	if r.Host.Hostname, err = sys.Hostname(); err != nil {
@@ -216,10 +228,13 @@ func Collect(ctx context.Context, sys System) (Result, error) {
 		r.Errors = append(r.Errors, payload.CollectError{Source: "clock", Message: err.Error()})
 	}
 
-	reboot, rerr := rebootRequired(ctx, sys, osr)
-	r.Host.RebootRequired = reboot
-	if rerr != nil {
-		r.Errors = append(r.Errors, payload.CollectError{Source: "reboot", Message: rerr.Error()})
+	// TrueNAS は apt で更新しないので、Debian の見分け方では常に「不要」になる。不明(null)のままにする。
+	if nas == "" {
+		reboot, rerr := rebootRequired(ctx, sys, osr)
+		r.Host.RebootRequired = reboot
+		if rerr != nil {
+			r.Errors = append(r.Errors, payload.CollectError{Source: "reboot", Message: rerr.Error()})
+		}
 	}
 
 	if r.Resources.CPUPercent, err = cpuPercent(sys); err != nil {
@@ -234,7 +249,7 @@ func Collect(ctx context.Context, sys System) (Result, error) {
 	}
 	r.Resources.MemTotalBytes, r.Resources.MemUsedBytes = mem.total, mem.used
 	r.Resources.SwapTotalBytes, r.Resources.SwapUsedBytes = mem.swapTotal, mem.swapUsed
-	disks, derrs, err := readDisks(sys)
+	disks, derrs, err := readDisks(ctx, sys)
 	if err != nil {
 		return r, fmt.Errorf("disks: %w", err)
 	}
@@ -429,6 +444,7 @@ func readMemory(sys System) (memory, error) {
 		avail = t
 	}
 	m := memory{total: t * 1024, used: (t - avail) * 1024}
+	m.used -= min(m.used, arcReclaimable(sys))
 	st, okTotal := kb["SwapTotal"]
 	sf, okFree := kb["SwapFree"]
 	if okTotal && okFree && sf <= st {
@@ -514,6 +530,7 @@ var localFilesystems = map[string]bool{
 type mountEntry struct {
 	id, parent            string
 	device, mount, fstype string
+	source                string
 }
 
 // unescapeMount は、mountinfo の 8 進のエスケープ(\040 など)を戻す。
@@ -553,7 +570,11 @@ func readMounts(sys System) ([]mountEntry, error) {
 		if len(lf) < 5 || len(rf) < 1 {
 			continue
 		}
-		out = append(out, mountEntry{id: lf[0], parent: lf[1], device: lf[2], mount: unescapeMount(lf[4]), fstype: rf[0]})
+		source := ""
+		if len(rf) > 1 {
+			source = unescapeMount(rf[1])
+		}
+		out = append(out, mountEntry{id: lf[0], parent: lf[1], device: lf[2], mount: unescapeMount(lf[4]), fstype: rf[0], source: source})
 	}
 	return out, sc.Err()
 }
@@ -601,7 +622,7 @@ func visible(mounts []mountEntry) map[string]bool {
 	return out
 }
 
-func readDisks(sys System) ([]payload.Disk, []payload.CollectError, error) {
+func readDisks(ctx context.Context, sys System) ([]payload.Disk, []payload.CollectError, error) {
 	mounts, err := readMounts(sys)
 	if err != nil {
 		return nil, nil, err
@@ -609,9 +630,10 @@ func readDisks(sys System) ([]payload.Disk, []payload.CollectError, error) {
 	// 同じデバイスは、いちばん短いマウント先にまとめる(bind mount などの重複を除く)。
 	// 見えないものは、その前に除く(同じデバイスが別の場所で見えていれば、そちらを残すため)。
 	seen := visible(mounts)
+	byPool := hasZFS(sys)
 	byDevice := map[string]mountEntry{}
 	for _, m := range mounts {
-		if !localFilesystems[m.fstype] || !seen[m.id] {
+		if !localFilesystems[m.fstype] || !seen[m.id] || (byPool && m.fstype == "zfs") {
 			continue
 		}
 		if cur, ok := byDevice[m.device]; !ok || len(m.mount) < len(cur.mount) {
@@ -653,6 +675,11 @@ func readDisks(sys System) ([]payload.Disk, []payload.CollectError, error) {
 			d.InodesTotal, d.InodesUsed = &u.InodesTotal, &u.InodesUsed
 		}
 		disks = append(disks, d)
+	}
+	if byPool {
+		zd, zerrs := zfsDisks(ctx, sys, mounts)
+		disks, errs = append(disks, zd...), append(errs, zerrs...)
+		sort.Slice(disks, func(i, j int) bool { return disks[i].Mount < disks[j].Mount })
 	}
 	return disks, errs, nil
 }

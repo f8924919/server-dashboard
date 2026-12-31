@@ -35,7 +35,7 @@
 | lint / format(TS) | Biome、tsc | 1 つのツールで lint と format を行う |
 | エージェント | Go。単一のバイナリ、amd64 と arm64 | 依存なしで配れる。systemd timer で動かす |
 | lint / format(Go) | gofmt、go vet、golangci-lint | Go の標準的な組み合わせ |
-| エージェントの配布 | nfpm で作る `.rpm` と `.deb` を GitHub Releases に置く(ビルドの証明付き) | OS のパッケージマネージャーで入れる、上げる、外すができる。自前のリポジトリは、署名の鍵を持つ重さに見合わない(サーバーは数台) |
+| エージェントの配布 | nfpm で作る `.rpm` と `.deb`(TrueNAS だけは `.tar.gz`)を GitHub Releases に置く(ビルドの証明付き) | OS のパッケージマネージャーで入れる、上げる、外すができる。自前のリポジトリは、署名の鍵を持つ重さに見合わない(サーバーは数台) |
 
 Cloudflare の設定は `wrangler.jsonc` に書き、`wrangler` でデプロイする。`@cloudflare/vite-plugin` の 2.x(2026-12 公開)は `wrangler.jsonc` を読まず、新しい `cf` CLI 向けの `cloudflare.config.ts` を求めるので、1.x に留めている(Dependabot もメジャー更新を出さない)。移行するかは、`cf` CLI と 2.x が落ち着いてから決める。
 
@@ -94,6 +94,7 @@ docs/
 - `ProtectHome=read-only` にする。`yes` にすると `/home` に別のマウントが重なり、ローカルの `/home` の大きさを誤って送るため。
 - 実行ユーザー: 専用のローカルのシステムユーザー(例 `server-agent`)。LDAP のユーザーは使わない。Docker のあるサーバーでは、Docker の情報を読むため `docker` グループに入れる。**`docker` グループは実質 root と同じ権限**なので、エージェント自体は読み取りだけを行い、Docker API には一覧と inspect の呼び出しだけを使う。
 - 置き場所: パッケージが、バイナリを `/usr/bin`、unit を `/usr/lib/systemd/system` に置き、ローカルのシステムユーザー `server-agent`(ホームは `/`、nologin)を作る。設定(送信先と Service Token)は、所有者が `/etc/server-agent/config.json` に置き、権限は 0600 で、専用ユーザーだけが読める。設定はパッケージに含めず、更新や削除で上書きも削除もしない。NFS のホームには置かない。
+- TrueNAS での置き場所: 実行ファイル、unit、設定、`start.sh` を `/root/server-agent/` に置き、画面の Init Script(Post Init)が、起動のたびに unit を `/run/systemd/system` に置いて動かす。apt は使えず、`/usr` は読み取り専用で、`/etc` に足したものはアップデートで消えるため。データのプールに置かないのは、見張る相手のプールが止まると、知らせられなくなるため。unit は `/root/server-agent/` の 2 つのファイルだけを見せ、`PrivateDevices=yes` の代わりに `/dev/zfs` だけを開ける(`zfs list` が使う)。
 - パッケージの情報: エージェントはパッケージのメタデータを更新しない(root が要るため)。OS 側の定期更新(Ubuntu の `apt-daily.timer`、dnf の系統の `dnf-makecache.timer`)が作ったキャッシュを読む。`checked_at` にキャッシュの時刻を入れ、古さを画面で分かるようにする。**(dnf をキャッシュだけで、root なしで読めるかは、AlmaLinux で確かめる)**
 - 直近のログイン: ユーザー名と接続元の IP を D1 に置く。見られるのは Access を通った利用者だけ。送る範囲は、サーバーごとに設定の `logins` で狭められる。最新の 5 件だけを持ち、履歴は持たない。
 - 待ち受けているポート: 攻撃する側にも役立つ情報なので、D1 には最新の分だけを置き、見られるのは Access を通った利用者だけ。権限を広げないため、プロセス名は集めず、socket の cgroup から unit の名前を出す。`/proc/net/tcp` は全接続を読むことになるので使わない。最初の問い合わせで、カーネルが診断用のモジュール(`tcp_diag`、`udp_diag`)を自動で読み込むことがある(`ss` を実行したときと同じ)。

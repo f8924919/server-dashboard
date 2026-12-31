@@ -20,6 +20,7 @@ type Payload struct {
 	Logins        LoginsField     `json:"logins,omitzero"`
 	Network       NetworkField    `json:"network,omitzero"`
 	Listeners     ListenersField  `json:"listeners,omitzero"`
+	ZFSPools      ZFSPoolsField   `json:"zfs_pools,omitzero"`
 	Errors        []CollectError  `json:"errors,omitempty"`
 }
 
@@ -111,6 +112,17 @@ type Listener struct {
 	Container *string  `json:"container"`
 }
 
+// ZFSPools は、読み込まれている ZFS のプール。
+type ZFSPools struct {
+	Items []ZFSPool `json:"items"`
+}
+
+// ZFSPool は、プール 1 つ。State は ZFS が示す文字のまま(ONLINE が正常)。
+type ZFSPool struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
+}
+
 // Containers は、コンテナの実行環境と一覧。
 type Containers struct {
 	Runtime   string      `json:"runtime"`
@@ -169,6 +181,9 @@ type NetworkField = Section[Network]
 
 // ListenersField は、listeners の項目。
 type ListenersField = Section[Listeners]
+
+// ZFSPoolsField は、zfs_pools の項目。ZFS を使っていなければ省略する。
+type ZFSPoolsField = Section[ZFSPools]
 
 // Systemd は、system の unit のうち failed のもの。
 type Systemd struct {
