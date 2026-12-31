@@ -123,6 +123,16 @@ export const snapshots = sqliteTable("snapshots", {
 	listeners: text("listeners"),
 	/** listeners を保存した受信の時刻。 */
 	listenersOkAt: text("listeners_ok_at"),
+	/** ZFS のプールの状態。考え方は packagesState と同じ。 */
+	zfsPoolsState: text("zfs_pools_state", {
+		enum: ["ok", "failed", "not_collected"],
+	})
+		.notNull()
+		.default("not_collected"),
+	/** JSON: { items: [{ name, state }] }。 */
+	zfsPools: text("zfs_pools"),
+	/** zfs_pools を保存した受信の時刻。 */
+	zfsPoolsOkAt: text("zfs_pools_ok_at"),
 });
 
 /** 受信ごとのリソースの値。7 日で消す。 */
@@ -302,6 +312,7 @@ export const ALERT_KINDS = [
 	"container",
 	"disk",
 	"inode",
+	"pool",
 ] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 
@@ -314,7 +325,7 @@ export const alerts = sqliteTable(
 	{
 		serverId: text("server_id").notNull(),
 		kind: text("kind", { enum: ALERT_KINDS }).notNull(),
-		/** unit、コンテナ、マウントの名前。stale は空。 */
+		/** unit、コンテナ、マウント、プールの名前。stale は空。 */
 		target: text("target").notNull(),
 		/** 異常が続いているか。 */
 		open: integer("open", { mode: "boolean" }).notNull(),

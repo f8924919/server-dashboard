@@ -14,6 +14,7 @@ export const LIMITS = {
 	interfaces: 16,
 	addresses: 16,
 	listeners: 200,
+	zfsPools: 32,
 } as const;
 
 export const CONTAINER_HEALTH = ["starting", "healthy", "unhealthy"] as const;
@@ -176,6 +177,13 @@ export const listeners = z.object({
 		.max(LIMITS.listeners),
 });
 
+/** ZFS のプールの状態(0.5.0 で足した)。 */
+export const zfsPools = z.object({
+	items: z
+		.array(z.object({ name: str(256), state: str(32) }))
+		.max(LIMITS.zfsPools),
+});
+
 const collectError = z.object({ source: str(32), message: str(512) });
 
 /** schema_version 1。知らない項目は捨てる(z.object の既定)。 */
@@ -192,6 +200,7 @@ export const ingestV1 = z.object({
 	logins: logins.nullable().optional(),
 	network: network.nullable().optional(),
 	listeners: listeners.nullable().optional(),
+	zfs_pools: zfsPools.nullable().optional(),
 	errors: z.array(collectError).max(LIMITS.errors).optional(),
 });
 

@@ -85,6 +85,13 @@
       "when": 1798684638699,
       "tag": "0011_notify",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1798708937915,
+      "tag": "0012_snapshots_zfs_pools",
+      "breakpoints": true
     }
   ]
 }

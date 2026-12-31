@@ -18,10 +18,12 @@ import type {
 	ServerSummary,
 	SnapshotSummary,
 	SystemdDetail,
+	ZfsPoolsDetail,
 } from "../../shared/api";
 import { isUnhealthy } from "../../shared/health";
 import { isLocalOnly } from "../../shared/listeners";
 import { hasUpdate } from "../../shared/updates";
+import { poolVerdict } from "../../shared/zfs";
 import { agentUpdate, loadAgentRelease, toInfo } from "../agentRelease";
 import {
 	imageChecks,
@@ -39,12 +41,14 @@ import {
 	packages as packagesSchema,
 	storedNetwork as storedNetworkSchema,
 	systemd as systemdSchema,
+	zfsPools as zfsPoolsSchema,
 } from "../ingest/schema";
 import { checkKey, judge, type Lookups, manifestKey } from "../registry/judge";
 import {
 	summarizeContainers,
 	summarizePackages,
 	summarizeSystemd,
+	summarizeZfsPools,
 } from "./summary";
 
 /** 最終受信から送信間隔の 3 倍を超えたら Stale(docs/spec/requirements.md の R2)。 */
@@ -329,6 +333,18 @@ export function readListeners(row: FullSnapshotRow): ListenersDetail {
 	);
 }
 
+export function readZfsPools(row: SnapshotRow): ZfsPoolsDetail {
+	const stored = parseStored(zfsPoolsSchema, row.zfsPools);
+	return readSection(
+		row.zfsPoolsState,
+		stored && {
+			items: stored.items,
+			bad: stored.items.filter((p) => poolVerdict(p.state) === "bad"),
+		},
+		row.zfsPoolsOkAt,
+	);
+}
+
 /** 判定に使う表を読む。どれも Cron が、使われている参照だけに保つ。 */
 export async function loadLookups(d1: D1Database): Promise<Lookups> {
 	const db = drizzle(d1);
@@ -355,7 +371,10 @@ function snapshotBase(row: SnapshotRow, latestAgent: string | null) {
 		inodes_used: d.inodes_used ?? null,
 	}));
 	const errors = parseArray<CollectError>(row.errors);
-	const base: Omit<SnapshotSummary, "packages" | "containers" | "systemd"> = {
+	const base: Omit<
+		SnapshotSummary,
+		"packages" | "containers" | "systemd" | "zfs_pools"
+	> = {
 		received_at: row.receivedAt,
 		collected_at: row.collectedAt,
 		agent_version: row.agentVersion,
@@ -390,6 +409,7 @@ function toSummary(
 		packages: summarizePackages(row),
 		containers: summarizeContainers(row, lookups, now),
 		systemd: summarizeSystemd(row),
+		zfs_pools: summarizeZfsPools(row),
 	};
 }
 
@@ -413,6 +433,7 @@ function toDetail(
 		logins: readLogins(row),
 		network: readNetwork(row),
 		listeners: readListeners(row),
+		zfs_pools: readZfsPools(row),
 	};
 }
 

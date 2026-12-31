@@ -157,3 +157,15 @@ UPDATE snapshots SET
     '$[#]', json('{"source":"apt","message":"apt list の 1 行を読めないので飛ばした: 例の行"}'),
     '$[#]', json('{"source":"logins","message":"回転した wtmp を読めない: permission denied"}'))
   WHERE server_id = 'dev-ubuntu';
+
+-- ZFS のあるサーバー(0.5.0)。1 つは DEGRADED で、使用率は 90% を超える。
+INSERT INTO servers (id, display_name, access_client_id, enabled, created_at) VALUES
+  ('dev-nas', 'nas-home', 'dev-nas.access', 1, '2026-12-31T00:00:00Z');
+INSERT INTO snapshots (server_id, received_at, collected_at, schema_version, agent_version, hostname, os, kernel, arch,
+  uptime_sec, reboot_required, cpu_percent, load1, load5, load15, mem_total_bytes, mem_used_bytes, disks, errors,
+  zfs_pools_state, zfs_pools, zfs_pools_ok_at) VALUES
+  ('dev-nas', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 minutes'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 minutes'),
+    1, '0.5.0', 'nas-home', 'TrueNAS 25.10.8', '6.12.33-production+truenas', 'amd64',
+    864000, NULL, 3.1, 0.5, 0.4, 0.3, 68719476736, 21474836480,
+    '[{"mount":"/","total_bytes":466400000000,"used_bytes":28400000000},{"mount":"/mnt/tank","total_bytes":15920000000000,"used_bytes":14646400000000}]',
+    '[]', 'ok', '{"items":[{"name":"boot-pool","state":"ONLINE"},{"name":"tank","state":"DEGRADED"}]}', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 minutes'));

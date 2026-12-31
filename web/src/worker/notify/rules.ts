@@ -6,6 +6,7 @@
  */
 import { isUnhealthy } from "../../shared/health";
 import type { NotifyChoice } from "../../shared/notify";
+import { knownBadState, poolVerdict } from "../../shared/zfs";
 import type { Alert, AlertKind } from "../db/schema";
 
 /** 発生とみなす使用率と、解消とみなす使用率(この値より下)。間は前のまま。 */
@@ -28,6 +29,9 @@ export type NotifySnapshot = {
 	containersState: "ok" | "failed" | "not_collected";
 	containers: string | null;
 	containersOkAt: string | null;
+	zfsPoolsState: "ok" | "failed" | "not_collected";
+	zfsPools: string | null;
+	zfsPoolsOkAt: string | null;
 };
 
 export type NotifyServer = {
@@ -46,7 +50,7 @@ type Observation = {
 	/** 値の受信の時刻。 */
 	at: string;
 	seen: Map<string, { verdict: Verdict; detail?: string }>;
-	/** 一覧に無い対象の扱い。一覧が切り詰められていれば unknown。 */
+	/** 一覧に無い対象の扱い。一覧に無いだけでは直ったと言えなければ unknown。 */
 	absent: "good" | "unknown";
 };
 
@@ -144,6 +148,31 @@ export function observe(server: NotifyServer): Observations {
 		}
 	}
 
+	if (snap.zfsPoolsState === "ok" && snap.zfsPoolsOkAt !== null) {
+		const z = parse(snap.zfsPools);
+		const items = isObj(z) ? objects(z.items) : null;
+		if (
+			items?.every(
+				(p) => typeof p.name === "string" && typeof p.state === "string",
+			)
+		) {
+			out.set("pool", {
+				at: snap.zfsPoolsOkAt,
+				seen: new Map(
+					items.map((p) => [
+						normalize(p.name as string),
+						{
+							verdict: poolVerdict(p.state as string),
+							detail: knownBadState(p.state as string),
+						},
+					]),
+				),
+				// 壊れて読み込めなくなったプールも、一覧から消える。
+				absent: "unknown",
+			});
+		}
+	}
+
 	const disks = objects(parse(snap.disks));
 	if (disks?.every((d) => typeof d.mount === "string")) {
 		const absent = truncated("disks");
@@ -188,7 +217,7 @@ export type Evaluation = {
 	removed: Alert[];
 	/** 上限で追えなかった対象があるサーバー。 */
 	overflowed: Set<string>;
-	/** 今の観測の補足(使用率)。alertKey ごと。 */
+	/** 今の観測の補足(使用率、プールの状態)。送られた文字をそのまま入れない。alertKey ごと。 */
 	details: Map<string, string>;
 };
 
