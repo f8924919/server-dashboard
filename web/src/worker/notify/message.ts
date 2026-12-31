@@ -89,7 +89,8 @@ export function fitGroups(groups: Group[], limit: number): string {
 			}
 			const name = serverName(g.name);
 			for (const line of g.lines.slice(0, n)) {
-				out.push(line.replace(/^([▲✓] )?/, `$1${name}: `));
+				// 表示名の「$」を置き換えの記号として読ませない。
+				out.push(line.replace(/^(?:[▲✓] )?/, (mark) => `${mark}${name}: `));
 			}
 			if (rest > 0) out.push(`${name}: ほか ${rest} 件`);
 			if (g.more) out.push(`${name}: ほかにも多数`);
@@ -262,6 +263,21 @@ export function digestMessage(input: {
 	}
 	return {
 		content: [...parts, ...tail].join("\n"),
-		fallback: [countsOnly([title], ongoing, 1200), ...tail].join("\n"),
+		fallback: [
+			countsOnly([title, "続いている異常:"], ongoing, 700),
+			...(repeated.length > 0
+				? [
+						"繰り返したので個別に送らなかった異常:",
+						fitGroups(
+							repeated.map((g) => ({
+								name: g.name,
+								lines: [`${g.lines.length} 件`],
+							})),
+							400,
+						),
+					]
+				: []),
+			...tail,
+		].join("\n"),
 	};
 }

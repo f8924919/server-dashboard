@@ -24,7 +24,13 @@ import {
 	digestMessage,
 	type Message,
 } from "./message";
-import { alertKey, evaluate, type NotifyServer, pendingOf } from "./rules";
+import {
+	alertKey,
+	evaluate,
+	type NotifyServer,
+	pendingOf,
+	staleFirst,
+} from "./rules";
 
 const HOUR = 60 * 60 * 1000;
 /** 結果を書けない送信がこの回数続いたら、次の送信までの間隔を広げる。 */
@@ -141,8 +147,8 @@ function writeState(d1: D1Database, s: NotifyState): D1PreparedStatement {
 	return d1
 		.prepare(
 			`INSERT OR REPLACE INTO notify_state
-			 (id, started_at, last_run_at, last_sent_at, digest_date, error, unconfirmed, next_send_at, blocked)
-			 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 (id, started_at, last_run_at, last_sent_at, digest_date, error, unconfirmed, next_send_at, webhook, blocked)
+			 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		)
 		.bind(
 			s.startedAt,
@@ -152,7 +158,8 @@ function writeState(d1: D1Database, s: NotifyState): D1PreparedStatement {
 			s.error,
 			s.unconfirmed,
 			s.nextSendAt,
-			s.blocked,
+			s.webhook,
+			s.blocked ? 1 : 0,
 		);
 }
 
@@ -167,12 +174,7 @@ function claim(s: NotifyState, now: Date): NotifyState {
 }
 
 /** 送った結果を状態に入れる。 */
-function settle(
-	s: NotifyState,
-	r: SendResult,
-	now: Date,
-	mark: string,
-): NotifyState {
+function settle(s: NotifyState, r: SendResult, now: Date): NotifyState {
 	switch (r.kind) {
 		case "sent":
 			return {
@@ -181,7 +183,7 @@ function settle(
 				error: null,
 				unconfirmed: 0,
 				nextSendAt: null,
-				blocked: null,
+				blocked: false,
 			};
 		case "unknown":
 			return { ...s, error: r.error };
@@ -197,7 +199,7 @@ function settle(
 						: r.retryAfterSec
 							? after(now, r.retryAfterSec * 1000)
 							: null,
-				blocked: r.blocked ? mark : s.blocked,
+				blocked: r.blocked === true,
 			};
 	}
 }
@@ -225,34 +227,40 @@ export async function runNotify(
 	const mark = await fingerprint(url);
 
 	const db = drizzle(d1);
-	const [list, before, [stored]] = await Promise.all([
+	const [list, known, [stored]] = await Promise.all([
 		loadServers(d1, now),
 		db.select().from(alerts),
 		db.select().from(notifyState),
 	]);
 	const at = now.toISOString();
 	const day = digestDay(now);
-	let state: NotifyState = {
-		...(stored ?? {
-			id: 1,
-			startedAt: at,
-			lastSentAt: null,
-			// 始めた日のまとめは送らない。最初の 1 通に、今の異常を載せるため。
-			digestDate: day,
-			error: null,
-			unconfirmed: 0,
-			nextSendAt: null,
-			blocked: null,
-		}),
+	const start: NotifyState = {
+		id: 1,
+		startedAt: at,
 		lastRunAt: at,
+		lastSentAt: null,
+		// 始めた日のまとめは送らない。最初の 1 通に、今の異常を載せるため。
+		digestDate: day,
+		error: null,
+		unconfirmed: 0,
+		nextSendAt: null,
+		webhook: mark,
+		blocked: false,
 	};
+	// 送り先が変わったら、まだ何も伝えていないので、始めの知らせからやり直す。
+	const moved = stored !== undefined && stored.webhook !== mark;
+	let state: NotifyState =
+		stored && !moved ? { ...stored, lastRunAt: at } : start;
+	const before = moved
+		? known.map((a) => ({ ...a, told: false, sentAt: null }))
+		: known;
 	const watched = list.filter((s) => s.notify !== "off");
 	const names = new Map(watched.map((s) => [s.id, s.name]));
 	const result = evaluate(list, before, now, stored === undefined);
 	let rows = result.rows;
 
 	const canSend =
-		state.blocked !== mark &&
+		!state.blocked &&
 		(state.nextSendAt === null ||
 			Date.parse(state.nextSendAt) <= now.getTime());
 	const { opened, closed } = pendingOf(rows, now);
@@ -270,7 +278,7 @@ export async function runNotify(
 
 	if (changes) state = claim(state, now);
 	await d1.batch([
-		...upsertAlerts(d1, result.changed),
+		...upsertAlerts(d1, moved ? rows : result.changed),
 		...deleteAlerts(d1, result.removed),
 		writeState(d1, state),
 	]);
@@ -278,7 +286,7 @@ export async function runNotify(
 
 	if (changes) {
 		const r = await deliver(fetcher, url, changes);
-		state = settle(state, r, now, mark);
+		state = settle(state, r, now);
 		if (r.kind !== "sent") {
 			console.warn(`通知を送れなかった: ${r.error}`);
 			await writeState(d1, state).run();
@@ -301,7 +309,7 @@ export async function runNotify(
 	const digest = digestMessage({
 		day,
 		names,
-		rows,
+		rows: staleFirst(rows),
 		servers: await loadDigestServers(d1, watched),
 		overflowed: result.overflowed,
 		now,
@@ -313,7 +321,7 @@ export async function runNotify(
 	state = claim(state, now);
 	await writeState(d1, state).run();
 	const r = await deliver(fetcher, url, digest);
-	state = settle(state, r, now, mark);
+	state = settle(state, r, now);
 	if (r.kind !== "sent") {
 		console.warn(`まとめを送れなかった: ${r.error}`);
 		await writeState(d1, state).run();

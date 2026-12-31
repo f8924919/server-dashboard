@@ -364,8 +364,10 @@ export const notifyState = sqliteTable(
 		unconfirmed: integer("unconfirmed").notNull(),
 		/** この時刻までは送らない。 */
 		nextSendAt: text("next_send_at"),
-		/** 使えなくなった Webhook の指紋。URL が変わるまで送らない。 */
-		blocked: text("blocked"),
+		/** 今の Webhook の URL の指紋(notify/discord.ts)。変わったら、始めからになる。 */
+		webhook: text("webhook").notNull(),
+		/** 使えなくなった Webhook か。URL が変わるまで送らない。 */
+		blocked: integer("blocked", { mode: "boolean" }).notNull(),
 	},
 	(t) => [check("notify_state_single_row", sql`${t.id} = 1`)],
 );

@@ -29,5 +29,6 @@
 	"triggers": {
 		"crons": ["17 18 * * *", "41 * * * *", "6,16,26,36,46,56 * * * *"]
 	},
-	"observability": { "enabled": true }
+	// トレースは使わない。外への要求の URL を記録するので、Discord の Webhook の token が残る。
+	"observability": { "enabled": true, "traces": { "enabled": false } }
 }

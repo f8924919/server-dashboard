@@ -170,6 +170,26 @@ describe("失敗した unit", () => {
 		expect(s.row("unit", "a")).toMatchObject({ open: true, goodAt: null });
 	});
 
+	it.each([
+		["取得失敗", { units: null }, {}],
+		["未収集", { units: "not_collected" }, {}],
+		["一覧の切り詰め", { errors: ["systemd"] }, {}],
+		["Stale", {}, { lastAt: 20 }],
+	] satisfies [string, Values, { lastAt?: number }][])(
+		"%s を挟んだら、続けて正常に数えず、最初から数え直す",
+		(_, unknown, opts) => {
+			const s = new Sim();
+			s.notify = "no_stale";
+			s.run(0, {});
+			s.run(10, { units: ["a"] });
+			s.run(20, {}); // 正常に見え始める
+			for (let m = 40; m <= 200; m += 10) s.run(m, unknown, opts);
+			expect(s.run(210, {})).toEqual([]);
+			expect(s.run(260, {})).toEqual([]);
+			expect(s.run(270, {})).toEqual(["-unit:a"]);
+		},
+	);
+
 	it("ほかの項目の errors では、解消を止めない", () => {
 		const s = new Sim();
 		s.run(0, {});
@@ -236,6 +256,23 @@ describe("コンテナの unhealthy", () => {
 		).toEqual(["+container:app"]);
 	});
 });
+
+it.each([
+	["起動中", { containers: [up("app", "starting")] }],
+	["取得失敗", { containers: null }],
+] satisfies [string, Values][])(
+	"コンテナ: 正常の間に%sを挟んだら、2 回を数え直す",
+	(_, unknown) => {
+		const good = { containers: [up("app", "healthy")] };
+		const s = new Sim();
+		s.run(0, {});
+		s.run(10, { containers: [up("app", "unhealthy")] });
+		s.run(20, good);
+		s.run(30, unknown);
+		expect(s.run(40, good)).toEqual([]);
+		expect(s.run(50, good)).toEqual(["-container:app"]);
+	},
+);
 
 describe("ディスクと inode", () => {
 	it("90% で発生、85% 未満で解消、間は前のまま", () => {
@@ -401,6 +438,27 @@ describe("繰り返しを抑える", () => {
 		expect(s.run(60, app("healthy"))).toEqual(["-container:app"]);
 	});
 
+	it("抑えた回数のある行は、6 時間を過ぎても、まとめに載るまで残す", () => {
+		const s = new Sim();
+		s.run(0, {});
+		for (const base of [10, 40]) {
+			s.run(base, app("unhealthy"));
+			s.run(base + 10, app("healthy"));
+			s.run(base + 20, app("healthy"));
+		}
+		s.run(1000, app("healthy"));
+		expect(s.row("container", "app")).toMatchObject({ suppressed: 1 });
+	});
+
+	it("まだ伝えていない発生が正常に見え始めたら、送らずに待つ", () => {
+		const s = new Sim();
+		s.run(0, {});
+		expect(s.run(10, app("unhealthy"), { send: false })).toHaveLength(1);
+		expect(s.run(20, app("healthy"))).toEqual([]);
+		expect(s.run(30, app("healthy"))).toEqual([]);
+		expect(s.row("container", "app")).toMatchObject({ suppressed: 1 });
+	});
+
 	it("済んだ行は、6 時間の後に消す。Stale の行は残す", () => {
 		const s = new Sim();
 		s.run(0, {});
@@ -440,8 +498,13 @@ describe("上限と壊れた値", () => {
 			false,
 		);
 		expect([...e.overflowed]).toEqual(["s"]);
+		// 正常に戻った行も、消えるまでは数える。
+		const swap = { units: [...names(50), ...names(50, "new")] };
+		for (const m of [170, 230]) s.run(m, swap);
+		expect(s.rows.filter((r) => !r.open && r.kind === "unit")).toHaveLength(50);
+		expect(s.row("unit", "new0")).toBeUndefined();
 		// Stale は上限の外。
-		expect(s.run(200, mixed, { lastAt: 160 })).toEqual(["+stale"]);
+		expect(s.run(260, mixed, { lastAt: 230 })).toEqual(["+stale"]);
 	});
 
 	it.each([

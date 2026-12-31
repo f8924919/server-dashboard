@@ -99,6 +99,14 @@ describe("個別の通知", () => {
 		expect(text).toBe("▲ a\\*b\\`\\@here: 失敗した unit `a.service`");
 	});
 
+	it("表示名の「$」を、置き換えの記号として読まない", () => {
+		const text = changes({
+			names: new Map([["s1", "a$&b $1"]]),
+			opened: [alert({})],
+		})?.content;
+		expect(text).toBe("▲ a$&b $1: 失敗した unit `a.service`");
+	});
+
 	it("長い名前は、文字の途中で切らずに 100 文字まで", () => {
 		const text =
 			changes({ opened: [alert({ target: "😀".repeat(200) })] })?.content ?? "";
@@ -206,6 +214,20 @@ describe("まとめ", () => {
 			"**要再起動**: web-1",
 			"**セキュリティ更新**: web-2 5 件",
 		]);
+	});
+
+	it("追える数を超えたら添える。拒まれたときの文面にも、抑えた分を件数で入れる", () => {
+		const m = digest({
+			rows: [
+				alert({ target: "secret-a" }),
+				alert({ target: "secret-b", open: false, suppressed: 2 }),
+			],
+			overflowed: new Set(["s1"]),
+		});
+		expect(m?.content).toContain("\nweb-1: ほかにも多数\n");
+		expect(m?.fallback).toMatch(/続いている異常:\n[\s\S]*web-1: 1 件\n/);
+		expect(m?.fallback).toMatch(/送らなかった異常:\nweb-1: 1 件$/);
+		expect(m?.fallback).not.toContain("secret");
 	});
 
 	it("載せるものが無ければ、月曜だけ送る", () => {

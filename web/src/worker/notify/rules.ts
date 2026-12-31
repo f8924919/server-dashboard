@@ -199,7 +199,11 @@ function advance(row: Alert, verdict: Verdict, at: string): Alert {
 		if (!row.open) return { ...row, open: true, since: at, goodAt: null };
 		return row.goodAt === null ? row : { ...row, goodAt: null };
 	}
-	if (verdict === "unknown" || !row.open) return row;
+	if (!row.open) return row;
+	// 分からない間は「続けて正常」に数えない。次に正常に見えたところから数え直す。
+	if (verdict === "unknown") {
+		return row.goodAt === null ? row : { ...row, goodAt: null };
+	}
 	if (row.goodAt === null) return { ...row, goodAt: at };
 	const passed = ms(at) - ms(row.goodAt);
 	if (passed <= 0 || (row.kind === "unit" && passed < UNIT_CLEAR_MS)) {
@@ -250,9 +254,10 @@ export function evaluate(
 			const key = alertKey(row);
 			known.add(key);
 			const o = observations.get(row.kind);
-			const verdict = o?.seen.get(row.target)?.verdict ?? o?.absent;
-			const next =
-				o && verdict !== undefined ? advance(row, verdict, o.at) : row;
+			// 観測が無い種類(Stale の間、取得失敗、未収集、壊れた値)も、分からない。
+			const verdict =
+				o?.seen.get(row.target)?.verdict ?? o?.absent ?? "unknown";
+			const next = advance(row, verdict, o?.at ?? "");
 			if (isDone(next, now)) {
 				out.removed.push(row);
 				continue;
@@ -309,10 +314,16 @@ function isDone(row: Alert, now: Date): boolean {
 	);
 }
 
+/** Stale を先にする。1 台の行を省くときに、隠れないように。 */
+export const staleFirst = (rows: Alert[]) => [
+	...rows.filter((r) => r.kind === "stale"),
+	...rows.filter((r) => r.kind !== "stale"),
+];
+
 /** 個別に送るもの。正常に見え始めた発生は、解消を待つ間は送らない。 */
 export function pendingOf(rows: Alert[], now: Date) {
 	return {
-		opened: rows.filter(
+		opened: staleFirst(rows).filter(
 			(r) => r.open && !r.told && r.goodAt === null && !quiet(r, now),
 		),
 		closed: rows.filter((r) => !r.open && r.told),

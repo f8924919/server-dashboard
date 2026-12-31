@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "2b19e0df-29f8-4ecc-9710-7790c196c57f",
+  "id": "60bbfa1a-b515-41f9-806b-16f9e333ea45",
   "prevId": "5ef2b66a-1c97-4700-8e06-5c5d964d723d",
   "tables": {
     "agent_release": {
@@ -589,11 +589,18 @@
           "notNull": false,
           "autoincrement": false
         },
-        "blocked": {
-          "name": "blocked",
+        "webhook": {
+          "name": "webhook",
           "type": "text",
           "primaryKey": false,
-          "notNull": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "blocked": {
+          "name": "blocked",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
           "autoincrement": false
         }
       },

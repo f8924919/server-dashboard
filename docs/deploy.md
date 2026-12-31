@@ -174,7 +174,7 @@ GitHub の Environment `production` の Secret を直し、Actions の「Deploy�
 
 ### `DISCORD_WEBHOOK_URL`
 
-「Discord に通知する」の 1 で新しい Webhook を作り、2 の値を差し替えて、3 で確かめる。最後に、Discord で古い Webhook を削除する。漏れたときは、先に古い Webhook を削除する(URL を知っていれば、誰でもそのチャンネルに投稿でき、Webhook の変更と削除もできる)。
+「Discord に通知する」の 1 で新しい Webhook を作り、2 の値を差し替えて、3 のとおり動かす。新しい Webhook に「通知を始めました」が届いたら、Discord で古い Webhook を削除する。漏れたときは、先に古い Webhook を削除する(URL を知っていれば、誰でもそのチャンネルに投稿でき、Webhook の変更と削除もできる)。
 
 ## Docker Hub にログインする
 

@@ -20,7 +20,8 @@ CREATE TABLE `notify_state` (
 	`error` text,
 	`unconfirmed` integer NOT NULL,
 	`next_send_at` text,
-	`blocked` text,
+	`webhook` text NOT NULL,
+	`blocked` integer NOT NULL,
 	CONSTRAINT "notify_state_single_row" CHECK("notify_state"."id" = 1)
 );
 --> statement-breakpoint

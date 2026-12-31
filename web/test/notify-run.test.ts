@@ -126,7 +126,7 @@ const rows = async () =>
 	(await env.DB.prepare("SELECT * FROM alerts ORDER BY kind, target").all())
 		.results as Record<string, unknown>[];
 
-/** 書き込みの batch か run が、n 回目から失敗する D1。 */
+/** 書き込み(batch と、notify_state だけの run)が、n 回目から失敗する D1。 */
 function failingWrites(from: number): D1Database {
 	let n = 0;
 	const fail = () => {
@@ -138,6 +138,25 @@ function failingWrites(from: number): D1Database {
 				return (s: D1PreparedStatement[]) => {
 					fail();
 					return target.batch(s);
+				};
+			}
+			if (key === "prepare") {
+				return (sql: string) => {
+					const s = target.prepare(sql);
+					if (!sql.startsWith("INSERT OR REPLACE INTO notify_state")) return s;
+					return {
+						bind: (...a: unknown[]) => {
+							const b = s.bind(...a);
+							b.run = async () => {
+								fail();
+								return target
+									.prepare(sql)
+									.bind(...a)
+									.run() as never;
+							};
+							return b;
+						},
+					};
 				};
 			}
 			const v = Reflect.get(target, key);
@@ -348,10 +367,28 @@ describe("送れなかったとき", () => {
 			for (const m of [20, 30, 400]) expect(await step(m, v)).toEqual([]);
 			await receive(410, v);
 			await run(410, HOOK.replace("/123", "/999"));
-			expect(contents()).toEqual(["▲ server s1: 失敗した unit `a`"]);
-			expect(await state()).toMatchObject({ error: null, blocked: null });
+			expect(contents()).toEqual([
+				"通知を始めました。今の異常:\n▲ server s1: 失敗した unit `a`",
+			]);
+			expect(await state()).toMatchObject({ error: null, blocked: 0 });
 		},
 	);
+
+	it("送り先を差し替えたら、始めの知らせで、続いている異常を 1 回だけ伝え直す", async () => {
+		const v = { units: ["a"] };
+		await step(0, v);
+		const next = HOOK.replace("/123", "/999");
+		const out = [];
+		for (const m of [10, 20, 30]) {
+			await receive(m, v);
+			await run(m, next);
+			out.push(...sent.map((s) => s.url), ...contents());
+		}
+		expect(out).toEqual([
+			`${next}?wait=true`,
+			"通知を始めました。今の異常:\n▲ server s1: 失敗した unit `a`",
+		]);
+	});
 
 	it("400 なら、名前を含まない文面で送り直して、伝えたことにする", async () => {
 		await step(0);
@@ -415,6 +452,49 @@ describe("1 日 1 回のまとめ", () => {
 			"▲ server s1: 失敗した unit `a`",
 		]);
 		expect(await step(NEXT + 70, { units: ["a"] })).toEqual([]);
+	});
+
+	it("off のサーバーは載せない。送る前に書けなければ、送らない", async () => {
+		await insertServer("s2", "s2.access");
+		await env.DB.prepare(
+			"UPDATE servers SET notify = 'off' WHERE id = 's2'",
+		).run();
+		await step(0);
+		const v = { units: ["a"], security: 1, reboot: true };
+		await receive(NEXT - 10, { ...v, server: "s2" });
+		await receive(NEXT, { ...v, server: "s2" });
+		expect(await step(NEXT, { reboot: true })).toEqual([
+			"まとめ(12/31)\n**要再起動**: server s1",
+		]);
+		for (const m of [10, 20]) {
+			await receive(NEXT + m, { reboot: true });
+			await run(NEXT + m);
+		}
+		await run(NEXT + 1430); // Stale になったことを、先に伝えておく
+		contents();
+		await receive(NEXT + 1440, { reboot: true });
+		// 1 回目は判定の結果、2 回目がまとめの前の書き込み。
+		await expect(run(NEXT + 1440, HOOK, failingWrites(2))).rejects.toThrow(
+			"D1_ERROR",
+		);
+		expect(contents()).toEqual([]);
+	});
+
+	it("1 台の異常が多くても、Stale を先に出す", async () => {
+		// 種類の並びで Stale より前になる container を多くする。
+		await step(0);
+		await env.DB.prepare("DELETE FROM alerts").run();
+		const insert = `INSERT INTO alerts VALUES ('s1', ?1, ?2, 1, ?3, NULL, 1, ?3, 0)`;
+		await env.DB.batch([
+			...["1", "2", "3", "4", "5", "6"].map((t) =>
+				env.DB.prepare(insert).bind("container", t, at(0).toISOString()),
+			),
+			env.DB.prepare(insert).bind("stale", "", at(0).toISOString()),
+		]);
+		await run(NEXT);
+		const lines = contents()[0]?.split("\n") ?? [];
+		expect(lines[2]).toBe("server s1: Stale(1 日目)");
+		expect(lines.at(-1)).toBe("server s1: ほか 2 件");
 	});
 
 	it("失敗したら次の回に送り、抑えた回数は送れてから 0 に戻す", async () => {
