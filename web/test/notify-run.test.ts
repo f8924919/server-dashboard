@@ -374,17 +374,20 @@ describe("送れなかったとき", () => {
 		},
 	);
 
-	it("送り先を差し替えたら、始めの知らせで、続いている異常を 1 回だけ伝え直す", async () => {
+	it("送り先を差し替えたら、始めの知らせで、続いている異常を、送れるまで伝え直す", async () => {
 		const v = { units: ["a"] };
 		await step(0, v);
 		const next = HOOK.replace("/123", "/999");
 		const out = [];
+		replies = [500]; // 新しい送り先への 1 通目は失敗する
 		for (const m of [10, 20, 30]) {
 			await receive(m, v);
 			await run(m, next);
 			out.push(...sent.map((s) => s.url), ...contents());
 		}
 		expect(out).toEqual([
+			`${next}?wait=true`,
+			"通知を始めました。今の異常:\n▲ server s1: 失敗した unit `a`",
 			`${next}?wait=true`,
 			"通知を始めました。今の異常:\n▲ server s1: 失敗した unit `a`",
 		]);
