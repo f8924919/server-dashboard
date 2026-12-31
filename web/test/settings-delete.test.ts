@@ -205,6 +205,7 @@ describe("削除", () => {
 				display_name: "server s1",
 				access_client_id: "s1.access",
 				enabled: false,
+				notify: "all",
 			},
 			after: null,
 		});
@@ -262,7 +263,11 @@ describe("削除", () => {
 });
 
 describe("同時の変更", () => {
-	const before = { display_name: "server s1", access_client_id: "s1.access" };
+	const before = {
+		display_name: "server s1",
+		access_client_id: "s1.access",
+		notify: "all" as const,
+	};
 
 	it("変わっていなければ 1 を返す(metrics の行の数ではなく、消したサーバーの行の数)", async () => {
 		await insertServer("s1", "s1.access", false);
@@ -285,12 +290,13 @@ describe("同時の変更", () => {
 		expect(await audits()).toBe(0);
 	});
 
-	it("読んだ後に名前が変わっていれば、何も消さず記録もしない", async () => {
+	it.each([
+		["名前", "display_name = 'other'"],
+		["通知の選択", "notify = 'off'"],
+	])("読んだ後に%sが変わっていれば、何も消さず記録もしない", async (_, set) => {
 		await insertServer("s1", "s1.access", false);
 		await seed("s1");
-		await env.DB.prepare(
-			"UPDATE servers SET display_name = 'other' WHERE id = 's1'",
-		).run();
+		await env.DB.prepare(`UPDATE servers SET ${set} WHERE id = 's1'`).run();
 		expect(
 			await applyServerDelete(env.DB, "s1", before, "owner@example.com", now),
 		).toBe(0);

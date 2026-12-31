@@ -174,7 +174,7 @@ GitHub の Environment `production` の Secret を直し、Actions の「Deploy�
 
 ### `DISCORD_WEBHOOK_URL`
 
-「Discord に通知する」の 1 で新しい Webhook を作り、2 の値を差し替えて、3 のとおり動かす。新しい Webhook に「通知を始めました」が届いたら、Discord で古い Webhook を削除する。漏れたときは、先に古い Webhook を削除する(URL を知っていれば、誰でもそのチャンネルに投稿でき、Webhook の変更と削除もできる)。
+「Discord に通知する」の 1 で新しい Webhook を作り、3 の値を差し替えて、4 のとおり動かす。新しい Webhook に「通知を始めました」が届いたら、Discord で古い Webhook を削除する。漏れたときは、先に古い Webhook を削除する(URL を知っていれば、誰でもそのチャンネルに投稿でき、Webhook の変更と削除もできる)。
 
 ## Docker Hub にログインする
 
@@ -217,11 +217,14 @@ Docker Hub は、匿名の回数を IP ごとに数える。Workers の外向き
 送るものと条件は `docs/spec/notifications.md`。サーバーの表示名と、unit、コンテナ、マウントの名前が Discord に渡る。
 
 1. Discord の、自分だけが見られるチャンネルの設定の「連携サービス」で、ウェブフックを作り、URL をコピーする。URL は秘密として扱う。
-2. GitHub の Environment `production` の Secret に、`DISCORD_WEBHOOK_URL` の名前で足す。
-3. Actions の「Deploy」を Run workflow で動かす。「Deploy」のログの「Secret を n 個書きました」に、`DISCORD_WEBHOOK_URL` があることを確かめる。10 分ほどで「通知を始めました」が届く。
-4. 届かなければ、Workers の Observability で、毎時 6、16、26、36、46、56 分の Cron のログを見る。
-   - 「DISCORD_WEBHOOK_URL の形が不正」なら、URL の全体を貼り直す。
-   - 「通知を送れなかった: not_found」か「unauthorized」なら、Webhook が消えたか、値が違う。作り直して 2 から。
-5. 24 時間ほど後に、この Cron の CPU 時間と `outcome` を見る(「CPU 時間の見方」)。
+2. 普段止めるサーバーは、設定の画面の「編集」で、通知を「Stale 以外」にする。
+3. GitHub の Environment `production` の Secret に、`DISCORD_WEBHOOK_URL` の名前で足す。
+4. Actions の「Deploy」を Run workflow で動かす。「Deploy」のログの「Secret を n 個書きました」に、`DISCORD_WEBHOOK_URL` があることを確かめる。10 分ほどで「通知を始めました」が届く。
+5. 届かなければ、設定の画面の「Discord への通知」を見る。
+   - 「未設定」なら、Secret が Worker に渡っていない。3 と 4 を確かめる。
+   - 「Webhook の URL の形が不正」なら、URL の全体を貼り直して 4 へ。
+   - 「送れない」なら、Webhook が消えたか、値が違う。作り直して 3 から。
+   - 「10 分ごとの確認が動いていない」か、ずっと「始まるのを待っています」なら、Workers の Observability で、毎時 6、16、26、36、46、56 分の Cron のログを見る。
+6. 24 時間ほど後に、この Cron の CPU 時間と `outcome` を見る(「CPU 時間の見方」)。
 
 やめるときは「Secret を変えるとき」の後ろの、任意の Secret を消す手順。急ぐときは、Discord で Webhook を削除すれば止まる。

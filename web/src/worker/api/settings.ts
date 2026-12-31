@@ -12,12 +12,23 @@ import type {
 	SettingsServersResponse,
 } from "../../shared/api";
 import {
+	NOTIFY_CHOICES,
+	type NotifyChoice,
+	type NotifyStatusResponse,
+} from "../../shared/notify";
+import {
 	type AuthVariables,
 	requireOperator,
 	requireUser,
 	sameOriginWrite,
 } from "../auth";
-import { type AuditAction, servers, snapshots } from "../db/schema";
+import {
+	type AuditAction,
+	notifyState,
+	servers,
+	snapshots,
+} from "../db/schema";
+import { fingerprint, readWebhook } from "../notify/discord";
 
 const displayName = z
 	.string()
@@ -49,6 +60,7 @@ export const patchInput = z
 		display_name: displayName.optional(),
 		access_client_id: accessClientId.optional(),
 		enabled: z.boolean().optional(),
+		notify: z.enum(NOTIFY_CHOICES).optional(),
 	})
 	.refine(
 		(v) => Object.values(v).some((x) => x !== undefined),
@@ -60,6 +72,7 @@ export type ServerValues = {
 	display_name: string;
 	access_client_id: string;
 	enabled: boolean;
+	notify: NotifyChoice;
 };
 
 type AuditRow = {
@@ -79,16 +92,17 @@ export function auditRows(change: ServerChange): AuditRow[] {
 	}
 	const { before, after } = change;
 	const rows: AuditRow[] = [];
-	const b: Partial<ServerValues> = {};
-	const a: Partial<ServerValues> = {};
-	for (const k of ["display_name", "access_client_id"] as const) {
-		if (before[k] !== after[k]) {
-			b[k] = before[k];
-			a[k] = after[k];
-		}
-	}
-	if (Object.keys(a).length > 0) {
-		rows.push({ action: "server.update", before: b, after: a });
+	const keys = (["display_name", "access_client_id", "notify"] as const).filter(
+		(k) => before[k] !== after[k],
+	);
+	if (keys.length > 0) {
+		const pick = (v: ServerValues): Partial<ServerValues> =>
+			Object.fromEntries(keys.map((k) => [k, v[k]]));
+		rows.push({
+			action: "server.update",
+			before: pick(before),
+			after: pick(after),
+		});
 	}
 	if (before.enabled !== after.enabled) {
 		rows.push({
@@ -117,28 +131,31 @@ export async function applyServerChange(
 		change.kind === "create"
 			? d1
 					.prepare(
-						"INSERT INTO servers (id, display_name, access_client_id, enabled, created_at) VALUES (?, ?, ?, ?, ?)",
+						"INSERT INTO servers (id, display_name, access_client_id, enabled, notify, created_at) VALUES (?, ?, ?, ?, ?, ?)",
 					)
 					.bind(
 						change.id,
 						change.values.display_name,
 						change.values.access_client_id,
 						change.values.enabled ? 1 : 0,
+						change.values.notify,
 						at,
 					)
 			: d1
 					.prepare(
-						`UPDATE servers SET display_name = ?, access_client_id = ?, enabled = ?
-						 WHERE id = ? AND display_name = ? AND access_client_id = ? AND enabled = ?`,
+						`UPDATE servers SET display_name = ?, access_client_id = ?, enabled = ?, notify = ?
+						 WHERE id = ? AND display_name = ? AND access_client_id = ? AND enabled = ? AND notify = ?`,
 					)
 					.bind(
 						change.after.display_name,
 						change.after.access_client_id,
 						change.after.enabled ? 1 : 0,
+						change.after.notify,
 						change.id,
 						change.before.display_name,
 						change.before.access_client_id,
 						change.before.enabled ? 1 : 0,
+						change.before.notify,
 					);
 	// changes() は直前の文が変えた行の数。head が 0 行なら最初の記録も 0 行になり、後の記録も続かない。
 	const audits = rows.map((r) =>
@@ -173,8 +190,13 @@ export async function applyServerDelete(
 	now: Date,
 ): Promise<number> {
 	const still =
-		"SELECT 1 FROM servers WHERE id = ? AND enabled = 0 AND display_name = ? AND access_client_id = ?";
-	const key = [id, before.display_name, before.access_client_id] as const;
+		"SELECT 1 FROM servers WHERE id = ? AND enabled = 0 AND display_name = ? AND access_client_id = ? AND notify = ?";
+	const key = [
+		id,
+		before.display_name,
+		before.access_client_id,
+		before.notify,
+	] as const;
 	const detail = JSON.stringify({
 		before: { ...before, enabled: false },
 		after: null,
@@ -193,7 +215,7 @@ export async function applyServerDelete(
 			.bind(id, ...key),
 		d1
 			.prepare(
-				"DELETE FROM servers WHERE id = ? AND enabled = 0 AND display_name = ? AND access_client_id = ?",
+				"DELETE FROM servers WHERE id = ? AND enabled = 0 AND display_name = ? AND access_client_id = ? AND notify = ?",
 			)
 			.bind(...key),
 		// changes() は直前の文(servers の DELETE)が消した行の数。
@@ -219,6 +241,7 @@ async function listSettingsServers(
 			display_name: servers.displayName,
 			access_client_id: servers.accessClientId,
 			enabled: servers.enabled,
+			notify: servers.notify,
 			created_at: servers.createdAt,
 			last_received_at: snapshots.receivedAt,
 		})
@@ -226,6 +249,30 @@ async function listSettingsServers(
 		.leftJoin(snapshots, eq(snapshots.serverId, servers.id))
 		.orderBy(asc(servers.displayName), asc(servers.id));
 	return { servers: rows };
+}
+
+/** 通知の状態。Webhook の URL とその指紋は返さない。 */
+async function notifyStatus(
+	d1: D1Database,
+	rawWebhook: string | undefined,
+): Promise<NotifyStatusResponse> {
+	const webhook = readWebhook(rawWebhook);
+	if (webhook.kind !== "ok") return { webhook: webhook.kind, state: null };
+	const [row] = await drizzle(d1).select().from(notifyState);
+	// 差し替える前の URL の記録は、今の状態として見せない。
+	if (!row || row.webhook !== (await fingerprint(webhook.url)))
+		return { webhook: "ok", state: null };
+	return {
+		webhook: "ok",
+		state: {
+			last_run_at: row.lastRunAt,
+			last_sent_at: row.lastSentAt,
+			error: row.error,
+			unconfirmed: row.unconfirmed,
+			next_send_at: row.nextSendAt,
+			blocked: row.blocked,
+		},
+	};
 }
 
 async function findServer(
@@ -276,10 +323,18 @@ export function settingsRoutes() {
 
 	r.get("/servers", async (c) => c.json(await listSettingsServers(c.env.DB)));
 
+	r.get("/notify", async (c) =>
+		c.json(await notifyStatus(c.env.DB, c.env.DISCORD_WEBHOOK_URL)),
+	);
+
 	r.post("/servers", async (c) => {
 		const parsed = createInput.safeParse(await readJson(c.req.raw));
 		if (!parsed.success) return c.json(invalid(parsed.error), 400);
-		const values = { ...parsed.data, enabled: true };
+		const values = {
+			...parsed.data,
+			enabled: true,
+			notify: "all",
+		} satisfies ServerValues;
 		if (await clientIdTaken(c.env.DB, values.access_client_id))
 			return c.json(conflict, 409);
 		const id = crypto.randomUUID();
@@ -308,11 +363,13 @@ export function settingsRoutes() {
 			display_name: current.display_name,
 			access_client_id: current.access_client_id,
 			enabled: current.enabled,
+			notify: current.notify,
 		};
 		const after: ServerValues = {
 			display_name: parsed.data.display_name ?? before.display_name,
 			access_client_id: parsed.data.access_client_id ?? before.access_client_id,
 			enabled: parsed.data.enabled ?? before.enabled,
+			notify: parsed.data.notify ?? before.notify,
 		};
 		const change: ServerChange = { kind: "update", id, before, after };
 		if (auditRows(change).length === 0) return c.json(current);
@@ -349,6 +406,7 @@ export function settingsRoutes() {
 			{
 				display_name: current.display_name,
 				access_client_id: current.access_client_id,
+				notify: current.notify,
 			},
 			principalEmail(c.get("principal")),
 			new Date(),

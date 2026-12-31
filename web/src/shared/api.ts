@@ -1,4 +1,5 @@
 // Worker と画面で共有する API の型。
+import type { NotifyChoice } from "./notify";
 
 export type ServerStatus = "online" | "stale" | "never";
 
@@ -321,6 +322,7 @@ export type SettingsServer = {
 	display_name: string;
 	access_client_id: string;
 	enabled: boolean;
+	notify: NotifyChoice;
 	created_at: string;
 	last_received_at: string | null;
 };
@@ -333,7 +335,7 @@ export type ServerCreateInput = {
 };
 
 export type ServerPatchInput = Partial<
-	ServerCreateInput & { enabled: boolean }
+	ServerCreateInput & { enabled: boolean; notify: NotifyChoice }
 >;
 
 /** 設定の API の失敗。invalid は項目ごとの理由、conflict は Client ID の重複、changed は同時の変更。 */

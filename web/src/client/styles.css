@@ -473,6 +473,17 @@ td .meter .meter-label {
 	width: 100%;
 	font: inherit;
 }
+.settings-table select {
+	font: inherit;
+	padding: 4px;
+}
+/* 「すべて」のような短い値を、狭い画面で折り返さない。 */
+.settings-table .notify-choice {
+	white-space: nowrap;
+}
+.notify-warning {
+	color: var(--warning-ink);
+}
 .settings-table td.actions {
 	white-space: nowrap;
 }

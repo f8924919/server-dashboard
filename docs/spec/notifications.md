@@ -10,7 +10,7 @@
 
 ## サーバーごとの選択
 
-`servers.notify` で決める。
+`servers.notify` で決める。設定の画面で変える(`screens.md` の ④)。
 
 | 値 | 送るもの |
 |---|---|
