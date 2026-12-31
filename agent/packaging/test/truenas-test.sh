@@ -28,8 +28,8 @@ zfs create -V 128M tank/vol
 head -c 100M /dev/urandom >/mnt/tank/data/f
 zfs snapshot tank/data@s
 rm /mnt/tank/data/f
-# キャッシュ(ARC)に 600 MB を載せる。下限を下げて、空けられる分ができるようにする。
-echo $((64 << 20)) >/sys/module/zfs/parameters/zfs_arc_min
+# キャッシュ(ARC)に載せる 600 MB。下限は、空けられる分ができ、引き忘れや引きすぎが誤差より大きく出る値にする。
+echo $((160 << 20)) >/sys/module/zfs/parameters/zfs_arc_min
 head -c 600M /dev/urandom >/mnt/tank/data/cache
 LOOP=$(losetup --find --show "$IMG/s")
 SECTORS=$(blockdev --getsz "$LOOP")
