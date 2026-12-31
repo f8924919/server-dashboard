@@ -43,7 +43,7 @@ tank = zfs[-1]
 check(abs(tank["used_bytes"] - used) < 0.01 * used, f"used({used})")
 check(abs(tank["total_bytes"] - used - avail) < 0.01 * (used + avail), f"total({used + avail})")
 # スナップショット(100 MB)と zvol(128 MB の予約)を含む。
-check(used > 220 << 20, "スナップショットと zvol を含む")
+check(used > 820 << 20, "スナップショットと zvol を含む")
 
 
 def meminfo():
