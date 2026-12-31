@@ -259,7 +259,11 @@ describe("設定と行の片付け", () => {
 		const n = await applyServerDelete(
 			env.DB,
 			"s2",
-			{ display_name: "server s2", access_client_id: "s2.access" },
+			{
+				display_name: "server s2",
+				access_client_id: "s2.access",
+				notify: "all",
+			},
 			"owner@example.com",
 			at(5),
 		);

@@ -13,6 +13,7 @@ INSERT INTO servers (id, display_name, access_client_id, enabled, created_at) VA
   ('dev-vps', 'oracle-vps', 'dev-vps.access', 1, '2026-12-01T00:00:00Z'),
   ('dev-new', 'new-server', 'dev-new.access', 1, '2026-12-17T00:00:00Z'),
   ('dev-off', 'retired', 'dev-off.access', 0, '2026-11-01T00:00:00Z');
+UPDATE servers SET notify = 'no_stale' WHERE id = 'dev-vps';
 
 INSERT INTO snapshots (server_id, received_at, collected_at, schema_version, agent_version, hostname, os, kernel, arch,
   uptime_sec, reboot_required, cpu_percent, load1, load5, load15, mem_total_bytes, mem_used_bytes, disks, errors) VALUES

@@ -8,6 +8,13 @@ import type {
 	SettingsServersResponse,
 } from "../../shared/api";
 import { clientIdHint } from "../../shared/clientId";
+import {
+	NOTIFY_CHOICE_LABELS,
+	NOTIFY_CHOICES,
+	type NotifyChoice,
+	type NotifyStatusResponse,
+	summarizeNotify,
+} from "../../shared/notify";
 import { getJson, sendJson } from "../api";
 import { dateTime, relativeTime } from "../format";
 import { QueryState } from "../QueryState";
@@ -49,6 +56,7 @@ export function Settings() {
 				<>
 					<QueryState query={q} title="サーバーの一覧" />
 					{q.data && <ServerTable servers={q.data.servers} />}
+					<NotifyStatus />
 					<RegisterForm />
 					<TokenSteps />
 				</>
@@ -71,6 +79,7 @@ function ServerTable({ servers }: { servers: SettingsServer[] }) {
 							<th>表示名</th>
 							<th>Client ID</th>
 							<th>状態</th>
+							<th>通知</th>
 							<th>登録日時</th>
 							<th>最終受信</th>
 							<th>操作</th>
@@ -91,6 +100,7 @@ function ServerRow({ server: s }: { server: SettingsServer }) {
 	const [editing, setEditing] = useState(false);
 	const [name, setName] = useState(s.display_name);
 	const [clientId, setClientId] = useState(s.access_client_id);
+	const [notify, setNotify] = useState(s.notify);
 	const refresh = useRefreshAfterChange();
 	const m = useMutation({
 		mutationFn: (body: ServerPatchInput) =>
@@ -106,6 +116,7 @@ function ServerRow({ server: s }: { server: SettingsServer }) {
 	const startEdit = () => {
 		setName(s.display_name);
 		setClientId(s.access_client_id);
+		setNotify(s.notify);
 		m.reset();
 		del.reset();
 		setEditing(true);
@@ -124,6 +135,7 @@ function ServerRow({ server: s }: { server: SettingsServer }) {
 				return;
 			body.access_client_id = clientId;
 		}
+		if (notify !== s.notify) body.notify = notify;
 		if (Object.keys(body).length === 0) {
 			setEditing(false);
 			return;
@@ -201,6 +213,24 @@ function ServerRow({ server: s }: { server: SettingsServer }) {
 				</>
 			)}
 			<td>{s.enabled ? "有効" : "無効"}</td>
+			<td className="notify-choice">
+				{editing ? (
+					<select
+						form={formId}
+						aria-label="通知"
+						value={notify}
+						onChange={(e) => setNotify(e.target.value as NotifyChoice)}
+					>
+						{NOTIFY_CHOICES.map((c) => (
+							<option key={c} value={c}>
+								{NOTIFY_CHOICE_LABELS[c]}
+							</option>
+						))}
+					</select>
+				) : (
+					NOTIFY_CHOICE_LABELS[s.notify]
+				)}
+			</td>
 			<td title={s.created_at}>{dateTime(s.created_at)}</td>
 			<td title={s.last_received_at ?? undefined}>
 				{s.last_received_at ? relativeTime(s.last_received_at) : "未受信"}
@@ -241,6 +271,53 @@ function ServerRow({ server: s }: { server: SettingsServer }) {
 				)}
 			</td>
 		</tr>
+	);
+}
+
+/** Discord への通知の状態。Webhook は Secret なので、ここでは変えられない。 */
+function NotifyStatus() {
+	const q = useQuery({
+		queryKey: ["settings-notify"],
+		queryFn: () => getJson<NotifyStatusResponse>("/api/settings/notify"),
+	});
+	const summary = q.data && summarizeNotify(q.data, Date.now());
+	const state = q.data?.state;
+	return (
+		<section>
+			<h2>Discord への通知</h2>
+			<QueryState query={q} title="通知の状態" />
+			{summary && (
+				<dl className="facts">
+					<dt>状態</dt>
+					<dd>
+						{summary.level === "warning" ? (
+							<strong className="notify-warning">▲ {summary.title}</strong>
+						) : (
+							summary.title
+						)}
+						{summary.detail && <div className="muted">{summary.detail}</div>}
+					</dd>
+					{state && (
+						<>
+							<dt>最後の確認</dt>
+							<dd title={state.last_run_at}>
+								{relativeTime(state.last_run_at)}
+							</dd>
+							<dt>最後に送れた時刻</dt>
+							<dd title={state.last_sent_at ?? undefined}>
+								{state.last_sent_at
+									? `${dateTime(state.last_sent_at)}(${relativeTime(state.last_sent_at)})`
+									: "まだ送っていない"}
+							</dd>
+						</>
+					)}
+				</dl>
+			)}
+			<p className="muted">
+				サーバーごとに送るものは、上の表の「編集」で選びます。普段止めるサーバーは「Stale
+				以外」にします。
+			</p>
+		</section>
 	);
 }
 

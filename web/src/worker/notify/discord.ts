@@ -1,5 +1,5 @@
 /** Discord の Webhook への送信。URL は token を含む秘密なので、ログにも戻り値にも入れない。 */
-import type { NotifyError } from "../db/schema";
+import type { NotifyError } from "../../shared/notify";
 import type { Fetcher } from "../registry/client";
 
 const REQUEST_TIMEOUT_MS = 10_000;

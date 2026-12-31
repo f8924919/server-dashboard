@@ -5,7 +5,8 @@
  * 送るものは、今の状態と、送り先に最後に伝えた状態の差(pendingOf)。
  */
 import { isUnhealthy } from "../../shared/health";
-import type { Alert, AlertKind, NotifyChoice } from "../db/schema";
+import type { NotifyChoice } from "../../shared/notify";
+import type { Alert, AlertKind } from "../db/schema";
 
 /** 発生とみなす使用率と、解消とみなす使用率(この値より下)。間は前のまま。 */
 export const USAGE_BAD = 0.9;

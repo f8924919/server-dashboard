@@ -9,10 +9,7 @@ import {
 	text,
 } from "drizzle-orm/sqlite-core";
 import type { AgentReleaseError } from "../../shared/api";
-
-/** サーバーごとの、通知するもの(docs/spec/notifications.md)。no_stale は Stale 以外。 */
-export const NOTIFY_CHOICES = ["all", "no_stale", "off"] as const;
-export type NotifyChoice = (typeof NOTIFY_CHOICES)[number];
+import { NOTIFY_CHOICES, NOTIFY_ERRORS } from "../../shared/notify";
 
 /** 登録済みのサーバー。Access の Service Token の Client ID で、取り込みの送り手を決める。 */
 export const servers = sqliteTable("servers", {
@@ -21,6 +18,7 @@ export const servers = sqliteTable("servers", {
 	accessClientId: text("access_client_id").notNull().unique(),
 	enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
 	createdAt: text("created_at").notNull(),
+	/** 通知するもの(docs/spec/notifications.md)。 */
 	notify: text("notify", { enum: NOTIFY_CHOICES }).notNull().default("all"),
 });
 
@@ -335,18 +333,6 @@ export const alerts = sqliteTable(
 );
 
 export type Alert = typeof alerts.$inferSelect;
-
-/** 送信の失敗の区分。 */
-export const NOTIFY_ERRORS = [
-	"rejected",
-	"unauthorized",
-	"not_found",
-	"rate_limited",
-	"http",
-	"network",
-	"timeout",
-] as const;
-export type NotifyError = (typeof NOTIFY_ERRORS)[number];
 
 /** 通知の Cron の状態。1 行だけ。Webhook を設定していない間は行が無い。 */
 export const notifyState = sqliteTable(

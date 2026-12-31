@@ -34,7 +34,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await env.DB.batch(
-		["metrics", "snapshots", "audit_log", "servers"].map((t) =>
+		["metrics", "snapshots", "audit_log", "notify_state", "servers"].map((t) =>
 			env.DB.prepare(`DELETE FROM ${t}`),
 		),
 	);
@@ -262,6 +262,7 @@ describe("登録", () => {
 						display_name: "web-01",
 						access_client_id: "abc123.access",
 						enabled: true,
+						notify: "all",
 					},
 				},
 			},
@@ -430,6 +431,45 @@ describe("変更", () => {
 		]);
 	});
 
+	it("通知の選択を変える。ほかは変わらず、記録は変わった項目だけ", async () => {
+		await insertServer("s1", "s1.access");
+		await insertServer("s2", "s2.access");
+		const res = await patch("s1", { notify: "no_stale" });
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({
+			display_name: "server s1",
+			enabled: true,
+			notify: "no_stale",
+		});
+		const { servers } = await (
+			await call("GET", "/api/settings/servers")
+		).json<SettingsServersResponse>();
+		expect(servers.map((s) => [s.id, s.notify])).toEqual([
+			["s1", "no_stale"],
+			["s2", "all"],
+		]);
+		expect(await audits()).toMatchObject([
+			{
+				actor: "owner@example.com",
+				action: "server.update",
+				target_id: "s1",
+				detail: { before: { notify: "all" }, after: { notify: "no_stale" } },
+			},
+		]);
+		expect(Object.keys((await audits())[0]?.detail.after)).toEqual(["notify"]);
+		// ほかの変更で、選択は戻らない。
+		await patch("s1", { display_name: "web" });
+		await patch("s1", { enabled: false });
+		expect(
+			await env.DB.prepare("SELECT notify FROM servers WHERE id = 's1'").first(
+				"notify",
+			),
+		).toBe("no_stale");
+		// 決まった値だけを受け付ける。
+		expect((await patch("s1", { notify: "none" })).status).toBe(400);
+		expect((await patch("s1", { notify: null })).status).toBe(400);
+	});
+
 	it("無効化すると取り込みは 403 で一覧から外れ、有効に戻すと 200 に戻る", async () => {
 		await insertServer("s1", "s1.access");
 		expect((await patch("s1", { enabled: false })).status).toBe(200);
@@ -504,6 +544,7 @@ describe("変更と記録は一体", () => {
 		display_name: `server ${id}`,
 		access_client_id: `${id}.access`,
 		enabled,
+		notify: "all" as const,
 	});
 
 	it("登録の途中で失敗(重複)すれば、行も記録も残らない", async () => {
@@ -589,6 +630,29 @@ describe("変更と記録は一体", () => {
 				enabled: 1,
 			});
 		});
+	});
+
+	it("読んだ後に通知の選択が変わっていれば、書き換えず記録もしない", async () => {
+		await insertServer("s1", "s1.access");
+		await env.DB.prepare(
+			"UPDATE servers SET notify = 'off' WHERE id = 's1'",
+		).run();
+		const changed = await applyServerChange(
+			env.DB,
+			{
+				kind: "update",
+				id: "s1",
+				before: values("s1"),
+				after: { ...values("s1"), display_name: "mine" },
+			},
+			"owner@example.com",
+			now,
+		);
+		expect(changed).toBe(0);
+		expect(
+			await env.DB.prepare("SELECT display_name, notify FROM servers").first(),
+		).toEqual({ display_name: "server s1", notify: "off" });
+		expect(await auditCount()).toBe(0);
 	});
 
 	it("読んだ後に別の変更が入っていれば、書き換えず記録もしない(0 を返す)", async () => {
