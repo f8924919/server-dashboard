@@ -78,6 +78,13 @@
       "when": 1798075763876,
       "tag": "0010_snapshots_listeners",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1798684638699,
+      "tag": "0011_notify",
+      "breakpoints": true
     }
   ]
 }

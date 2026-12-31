@@ -3,6 +3,7 @@ import { remoteKeyResolver } from "./auth";
 import { CRONS } from "./cron";
 import { runHourly } from "./hourly";
 import { pruneMetrics } from "./ingest/store";
+import { runNotify } from "./notify/run";
 import { REQUEST_BUDGET } from "./registry/check";
 import { registryCredentials } from "./registry/credentials";
 
@@ -26,6 +27,11 @@ export default {
 						registryCredentials(env),
 						env.GH_RELEASES_TOKEN,
 					),
+				);
+				return;
+			case CRONS.notify:
+				ctx.waitUntil(
+					runNotify(env.DB, (req) => fetch(req), now, env.DISCORD_WEBHOOK_URL),
 				);
 				return;
 			default:

@@ -10,13 +10,14 @@
    apt / docker / /proc       Service Token          ├─ /api/ingest   取り込み
                                                      ├─ /api/*        画面用 API
 [ブラウザ] ── Access のログイン ──────────▶           ├─ 静的ファイル (React SPA)
-                                                     ├─ Cron          Stale 判定、レジストリ照合、Release の確認、古い履歴の削除
+                                                     ├─ Cron          通知、レジストリ照合、Release の確認、古い履歴の削除
                                                      └─ D1
 ```
 
 - データはエージェントから送る(push)。サーバー側で受信用のポートを開けない。
 - 1 つの Worker で、API と SPA の配信と Cron を受け持つ。
 - 毎時の Cron は、レジストリの照合(外への要求は最大 40 回)と、エージェントの Release の確認(GitHub の API に最大 1 回。どちらも 1 つの要求を 10 秒で打ち切る)を、互いの失敗が影響しないように並べて動かす(`web/src/worker/hourly.ts`)。その 2 つが終わってから、新しい版のタグの確認(最大 8 回)を動かす。合わせて Workers の無料プランの上限(50)に収める。Release は、最後の成功から 6 時間たったときだけ取る。任意の Secret `GH_RELEASES_TOKEN` があれば、この要求にだけ付ける(匿名の回数制限は IP ごとで、Workers の IP はほかの利用者と共有のため。`docs/deploy.md`)。値はログ、D1、API の応答に出さない。トークンの形が不正なら要求を送らず、拒まれても匿名では取り直さず、失敗の理由として画面に出す。比べる相手のリポジトリはコードの定数なので、フォークで動かしても、このリポジトリのリリースと比べる。
+- 10 分ごとの Cron は、状態の変化を Discord に送る(`web/src/worker/notify/`、`docs/spec/notifications.md`)。外への要求は最大 4 回。毎時の Cron と分けたのは、そちらが外への要求の上限をほぼ使い切るため。受信のときに判定しないのは、Stale は受信では分からず、受信の CPU 時間にも余裕が無いため。
 
 ## 技術
 
@@ -67,6 +68,9 @@ docs/
 | `image_checks` | (参照, arch)ごとの、タグの digest、その arch の manifest の digest、確認の時刻と失敗の区分、最後に使われた時刻 |
 | `manifest_platforms` | (リポジトリ, digest, arch)ごとの、その arch の manifest の digest。digest で取った中身は変わらないので使い回す |
 | `image_tags` | 版の形のタグの参照ごとの、より新しい版のタグ、比べられるタグがあったか、一覧をどこまで読んだか、最後に読み切った時刻、確かめた時刻、失敗の区分 |
+| `alerts` | 通知の対象(サーバー、種類、名前)ごとの、異常が続いているか、最後に伝えた状態、抑えた回数。外部キーにしない(この表を知らない前の版に戻したとき、サーバーの削除が失敗するため) |
+| `notify_state` | 通知の Cron の状態。1 行。最後に動いた時刻、送れた時刻、まとめの日、失敗の区分 |
+| (`servers` の列) | `notify`: 通知するもの(`docs/spec/notifications.md`) |
 | `audit_log` | 設定の変更(将来は操作)の記録。時刻、利用者の email、操作(`server.create`、`server.update`、`server.disable`、`server.enable`、`server.delete`)、対象のサーバーの id、変わった項目の前後(JSON)。消さない。変更と同じ D1 の batch(1 つのトランザクション)で書く |
 
 ## 認証

@@ -128,7 +128,7 @@ Workers の無料プランの CPU の上限は、1 回の実行で 10 ms。超�
 
 GitHub の Environment `production` の Secret を直し、Actions の「Deploy」を Run workflow で動かす。Worker の Secret は、デプロイのたびに Environment の値で上書きされるので、Cloudflare のダッシュボードで直しても次のデプロイで戻る。
 
-任意の Secret(`DOCKERHUB_USERNAME` と `DOCKERHUB_TOKEN` の組、`GH_RELEASES_TOKEN`)は、Environment から消しても Worker には残る(wrangler は渡さなかった Secret を消さない)。やめるときは、Environment から消し(Docker Hub は 2 つとも)、Workers & Pages の `server-dashboard` の Settings の Variables and Secrets でも消す。最後に、発行元(Docker Hub、GitHub)でトークンを削除する。
+任意の Secret(`DOCKERHUB_USERNAME` と `DOCKERHUB_TOKEN` の組、`GH_RELEASES_TOKEN`、`DISCORD_WEBHOOK_URL`)は、Environment から消しても Worker には残る(wrangler は渡さなかった Secret を消さない)。やめるときは、Environment から消し(Docker Hub は 2 つとも)、Workers & Pages の `server-dashboard` の Settings の Variables and Secrets でも消す。最後に、発行元(Docker Hub、GitHub)でトークンを削除する(Discord は Webhook を削除する)。
 
 ## クレデンシャルを作り直すとき
 
@@ -172,6 +172,10 @@ GitHub の Environment `production` の Secret を直し、Actions の「Deploy�
 
 「GitHub のトークンを付ける」の 1 で新しいトークンを作り(今のトークンの Regenerate token でもよい)、2 の値を差し替えて、3 と 4 で確かめる。新しく作った場合は、確かめた後に古いトークンを削除する。
 
+### `DISCORD_WEBHOOK_URL`
+
+「Discord に通知する」の 1 で新しい Webhook を作り、2 の値を差し替えて、3 のとおり動かす。新しい Webhook に「通知を始めました」が届いたら、Discord で古い Webhook を削除する。漏れたときは、先に古い Webhook を削除する(URL を知っていれば、誰でもそのチャンネルに投稿でき、Webhook の変更と削除もできる)。
+
 ## Docker Hub にログインする
 
 Docker Hub は、匿名の回数を IP ごとに数える。Workers の外向きの IP はほかの利用者と共有されるので、こちらの要求が少なくても回数制限(429)になることがある。アカウントでログインすると、アカウントごとに数えられる。
@@ -207,3 +211,17 @@ Docker Hub は、匿名の回数を IP ごとに数える。Workers の外向き
    - 「GitHub の Release の一覧を取れた(auth: true, ratelimit_limit: 5000)」なら、トークンを付けて取れている。`auth: false` なら、Worker にトークンが渡っていない。
    - 「agent release: auth: …」なら、GitHub がトークンを拒んだ(期限切れ、削除した、値の誤り)。「token_invalid」なら、値にトークンに使われない文字が入っている(要求は送っていない)。直して 2 から。
    - 「agent release: rate_limited: …」が続くなら、「GitHub の Release の一覧を取れなかった」のログの `auth` と `ratelimit_limit` を見る。`auth: false` で 60 なら、トークンが渡っていない。
+
+## Discord に通知する
+
+送るものと条件は `docs/spec/notifications.md`。サーバーの表示名と、unit、コンテナ、マウントの名前が Discord に渡る。
+
+1. Discord の、自分だけが見られるチャンネルの設定の「連携サービス」で、ウェブフックを作り、URL をコピーする。URL は秘密として扱う。
+2. GitHub の Environment `production` の Secret に、`DISCORD_WEBHOOK_URL` の名前で足す。
+3. Actions の「Deploy」を Run workflow で動かす。「Deploy」のログの「Secret を n 個書きました」に、`DISCORD_WEBHOOK_URL` があることを確かめる。10 分ほどで「通知を始めました」が届く。
+4. 届かなければ、Workers の Observability で、毎時 6、16、26、36、46、56 分の Cron のログを見る。
+   - 「DISCORD_WEBHOOK_URL の形が不正」なら、URL の全体を貼り直す。
+   - 「通知を送れなかった: not_found」か「unauthorized」なら、Webhook が消えたか、値が違う。作り直して 2 から。
+5. 24 時間ほど後に、この Cron の CPU 時間と `outcome` を見る(「CPU 時間の見方」)。
+
+やめるときは「Secret を変えるとき」の後ろの、任意の Secret を消す手順。急ぐときは、Discord で Webhook を削除すれば止まる。
