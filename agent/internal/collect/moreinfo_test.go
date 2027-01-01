@@ -157,6 +157,57 @@ func TestInterfaces(t *testing.T) {
 	}
 }
 
+// stack は、name の種類と、下のインターフェースを置く。
+func stack(t *testing.T, root, name, devtype string, lowers ...string) {
+	t.Helper()
+	addIface(t, root, name, false)
+	d := "sys/class/net/" + name
+	put(t, root, d+"/uevent", "DEVTYPE="+devtype+"\nINTERFACE="+name+"\nIFINDEX=9\n")
+	for _, l := range lowers {
+		link(t, root, d+"/lower_"+l, "../"+l)
+	}
+}
+
+// 物理のものが参加するブリッジ、VLAN、bond は送り、Docker や VM だけのものは送らない。
+func TestInterfacesStackedOnPhysical(t *testing.T) {
+	sys := netSystem(t, nil)
+	root := sys.Root
+	addIface(t, root, "z-uplink", true)
+	addIface(t, root, "z-unplugged", true)
+	put(t, root, "sys/class/net/z-unplugged/operstate", "down\n")
+	for _, n := range []string{"vnet0", "veth1", "dummy0"} {
+		addIface(t, root, n, false)
+	}
+	stack(t, root, "br-main", "bridge", "z-uplink", "vnet0")
+	stack(t, root, "br-unplugged", "bridge", "vnet0", "z-unplugged")
+	put(t, root, "sys/class/net/br-unplugged/operstate", "down\n")
+	stack(t, root, "vlan5", "vlan", "z-uplink")
+	stack(t, root, "bond0", "bond", "z-uplink", "z-unplugged")
+	stack(t, root, "vlan6", "vlan", "bond0")
+	stack(t, root, "br-deep", "bridge", "vlan6")
+	// 送らないもの。
+	stack(t, root, "docker0", "bridge", "veth1")
+	stack(t, root, "br-empty", "bridge")
+	stack(t, root, "br-vm", "bridge", "vnet0")
+	stack(t, root, "vlan-dummy", "vlan", "dummy0")
+	stack(t, root, "macvtap0", "macvtap", "z-uplink")
+	stack(t, root, "wg0", "wireguard")
+	// 輪になっていても止まる(カーネルは作らせない)。
+	stack(t, root, "loop-a", "bridge", "loop-b")
+	stack(t, root, "loop-b", "bridge", "loop-a")
+	put(t, root, "proc/net/route", routeHeader+route4("br-main", "00000000", "0003", "00000000"))
+	n, err := Interfaces(sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := names(n), "br-main,z-unplugged,z-uplink,bond0,br-deep,br-unplugged,vlan5,vlan6"; got != want {
+		t.Errorf("interfaces = %s\nwant %s", got, want)
+	}
+	if got := n.Interfaces[5]; got.Name != "br-unplugged" || got.State != "down" || got.RxBytes != 1 {
+		t.Errorf("= %+v", got)
+	}
+}
+
 func TestInterfacesWithoutIPv6(t *testing.T) {
 	sys := netSystem(t, nil)
 	addIface(t, sys.Root, "eth0", true)
@@ -173,6 +224,7 @@ func TestInterfacesKeepsDefaultRouteWhenCapped(t *testing.T) {
 	for i := range payload.MaxInterfaces + 1 {
 		addIface(t, sys.Root, fmt.Sprintf("eth%02d", i), true)
 	}
+	stack(t, sys.Root, "a-vlan", "vlan", "eth00")
 	addIface(t, sys.Root, "wan0", false)
 	put(t, sys.Root, "proc/net/route", routeHeader+route4("wan0", "00000000", "0003", "00000000"))
 	n, err := Interfaces(sys)
@@ -183,6 +235,8 @@ func TestInterfacesKeepsDefaultRouteWhenCapped(t *testing.T) {
 	payload.Sanitize(&p)
 	if got := p.Network.Value.Interfaces; len(got) != payload.MaxInterfaces || got[0].Name != "wan0" {
 		t.Errorf("= %d 個、先頭 %s", len(got), got[0].Name)
+	} else if got[1].Name != "eth00" || got[len(got)-1].Name != "eth14" {
+		t.Errorf("物理のものを、VLAN より先に残す: %+v", got)
 	}
 }
 

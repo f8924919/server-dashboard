@@ -34,7 +34,13 @@ found = {i["name"]: i for i in p["network"]["interfaces"]}
 check(default in found, "既定の経路のインターフェースが無い")
 check(found[default]["addresses"], "IP アドレスが無い")
 check(found[default]["rx_bytes"] > 0, "受信の累計が 0")
-check("lo" not in found, "lo が入っている")
+# systemd-test.sh が作ったもの。
+check({"t-vlan", "t-br"} <= set(found), "物理のものの上の VLAN かブリッジが無い")
+check(found["t-br"]["state"] == "down", "止めたブリッジの状態が違う")
+names = set(os.listdir("/sys/class/net"))
+check({"docker0", "t-vmbr", "t-veth"} <= names, "出てはいけないものが用意されていない(検査の前提)")
+extra = [n for n in found if n in ("lo", "docker0", "t-vmbr") or n.startswith(("veth", "t-veth", "br-"))]
+check(not extra, f"出てはいけないものが入っている: {extra}")
 check(isinstance(p["host"]["clock_synced"], bool), "clock_synced が分からない")
 check(p["host"]["auto_updates"]["mode"] in ("apply", "download", "off"), "mode が違う")
 check(p["resources"]["swap_total_bytes"] is not None, "スワップが分からない")
