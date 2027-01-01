@@ -54,6 +54,9 @@ const snapshotColumns = {
 	containersState: snapshots.containersState,
 	containers: snapshots.containers,
 	containersOkAt: snapshots.containersOkAt,
+	zfsPoolsState: snapshots.zfsPoolsState,
+	zfsPools: snapshots.zfsPools,
+	zfsPoolsOkAt: snapshots.zfsPoolsOkAt,
 };
 
 async function loadServers(d1: D1Database, now: Date) {

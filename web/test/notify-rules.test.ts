@@ -18,17 +18,19 @@ type Values = {
 	containers?: Record<string, unknown>[] | null;
 	disks?: Record<string, unknown>[];
 	errors?: string[];
+	/** 名前と状態。 */
+	pools?: Record<string, string> | null;
 };
 
 function snapshot(at: string, v: Values = {}): NotifySnapshot {
-	const section = (value: unknown) =>
+	const section = (value: unknown, previous = '{"failed":[],"items":[]}') =>
 		value === "not_collected"
 			? ({ state: "not_collected", json: null, okAt: null } as const)
 			: value === null
 				? // 取得失敗のときは、前回の値が残る(ingest/store.ts)。
 					({
 						state: "failed",
-						json: '{"failed":[],"items":[]}',
+						json: previous,
 						okAt: iso(-60),
 					} as const)
 				: ({ state: "ok", json: JSON.stringify(value), okAt: at } as const);
@@ -49,6 +51,17 @@ function snapshot(at: string, v: Values = {}): NotifySnapshot {
 			? null
 			: { runtime: "docker", supported: true, items: v.containers ?? [] },
 	);
+	const zp = section(
+		v.pools === undefined
+			? "not_collected"
+			: v.pools && {
+					items: Object.entries(v.pools).map(([name, state]) => ({
+						name,
+						state,
+					})),
+				},
+		'{"items":[{"name":"tank","state":"ONLINE"}]}',
+	);
 	return {
 		receivedAt: at,
 		disks: JSON.stringify(v.disks ?? []),
@@ -61,6 +74,9 @@ function snapshot(at: string, v: Values = {}): NotifySnapshot {
 		containersState: ct.state,
 		containers: ct.json,
 		containersOkAt: ct.okAt,
+		zfsPoolsState: zp.state,
+		zfsPools: zp.json,
+		zfsPoolsOkAt: zp.okAt,
 	};
 }
 
@@ -196,6 +212,46 @@ describe("失敗した unit", () => {
 		s.run(10, { units: ["a"] });
 		s.run(20, { errors: ["containers", "disks"] });
 		expect(s.run(80, { errors: ["containers", "disks"] })).toEqual(["-unit:a"]);
+	});
+});
+
+describe("ZFS のプール", () => {
+	const start = (state = "DEGRADED") => {
+		const s = new Sim();
+		s.run(0, { pools: { tank: "ONLINE" } });
+		expect(s.run(10, { pools: { tank: state } })).toEqual(["+pool:tank"]);
+		return s;
+	};
+
+	it("ONLINE が、受信の違う 2 回続いたら解消", () => {
+		const s = start();
+		const v = { pools: { tank: "ONLINE" } };
+		expect(s.run(20, v)).toEqual([]);
+		expect(s.run(30, v, { lastAt: 20 })).toEqual([]);
+		expect(s.run(40, v)).toEqual(["-pool:tank"]);
+	});
+
+	it("別の異常に変わっても、送り直さない", () => {
+		expect(start().run(20, { pools: { tank: "SUSPENDED" } })).toEqual([]);
+	});
+
+	it.each([
+		["一覧に無い", { pools: { other: "ONLINE" } }],
+		["一覧が空", { pools: {} }],
+		["読み込みの途中", { pools: { tank: "TRANSITIONING" } }],
+		["取得失敗", { pools: null }],
+		["未収集", {}],
+	] satisfies [string, Values][])("%s なら、解消にしない", (_, v) => {
+		const s = start();
+		s.run(20, { pools: { tank: "ONLINE" } });
+		for (let m = 30; m <= 300; m += 10) expect(s.run(m, v)).toEqual([]);
+		expect(s.row("pool", "tank")).toMatchObject({ open: true, goodAt: null });
+	});
+
+	it("読み込みの途中は、発生にもしない", () => {
+		const s = new Sim();
+		s.run(0, {});
+		expect(s.run(10, { pools: { tank: "TRANSITIONING" } })).toEqual([]);
 	});
 });
 

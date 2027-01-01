@@ -274,7 +274,7 @@ func TestHiddenMountsAreSkipped(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(sys.Proc, "self/mountinfo"), []byte(root+c.mounts), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			disks, errs, err := readDisks(sys)
+			disks, errs, err := readDisks(context.Background(), sys)
 			if err != nil || errs != nil {
 				t.Fatal(err, errs)
 			}

@@ -13,6 +13,7 @@ import { NetworkSection } from "../network";
 import { PackagesSection } from "../packages";
 import { QueryState } from "../QueryState";
 import { SystemdFlag, SystemdSection } from "../systemd";
+import { ZfsFlag, ZfsSection } from "../zfs";
 
 class NotFound extends ApiError {}
 
@@ -60,13 +61,17 @@ function Detail({ data }: { data: ServerDetailResponse }) {
 				<>
 					<div className="card-flags">
 						<RebootFlag value={s.reboot_required} />
+						<ZfsFlag pools={s.zfs_pools} />
 						<SystemdFlag systemd={s.systemd} />
 						<ClockFlag snapshot={s} />
 						<InodeFlag value={s.inode_used_max_ratio} />
 						<ErrorFlag count={s.error_count} />
 					</div>
 
-					<SectionNav hasErrors={s.errors.length > 0} />
+					<SectionNav
+						hasErrors={s.errors.length > 0}
+						hasZfs={s.zfs_pools.state !== "not_collected"}
+					/>
 
 					<div className="detail-top">
 						<section id="basic">
@@ -202,6 +207,10 @@ function Detail({ data }: { data: ServerDetailResponse }) {
 						</section>
 					)}
 
+					{s.zfs_pools.state !== "not_collected" && (
+						<ZfsSection pools={s.zfs_pools} errors={s.errors} />
+					)}
+
 					<SystemdSection systemd={s.systemd} errors={s.errors} />
 
 					<PackagesSection packages={s.packages} errors={s.errors} />
@@ -220,11 +229,18 @@ function Detail({ data }: { data: ServerDetailResponse }) {
 }
 
 /** 欄へ飛ぶ目次。並びは画面の並びと同じ。 */
-function SectionNav({ hasErrors }: { hasErrors: boolean }) {
+function SectionNav({
+	hasErrors,
+	hasZfs,
+}: {
+	hasErrors: boolean;
+	hasZfs: boolean;
+}) {
 	const items: [id: string, label: string][] = [
 		["basic", "基本情報"],
 		["resources", "リソース"],
 		...(hasErrors ? [["errors", "収集エラー"] as [string, string]] : []),
+		...(hasZfs ? [["zfs", "ZFS"] as [string, string]] : []),
 		["systemd", "systemd"],
 		["packages", "パッケージ"],
 		["containers", "コンテナ"],

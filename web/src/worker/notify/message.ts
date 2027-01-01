@@ -12,6 +12,7 @@ const LABELS: Record<AlertKind, string> = {
 	container: "コンテナの unhealthy",
 	disk: "ディスク",
 	inode: "inode",
+	pool: "ZFS のプール",
 };
 
 const HOUR = 60 * 60 * 1000;

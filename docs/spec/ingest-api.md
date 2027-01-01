@@ -99,7 +99,7 @@ Content-Type: application/json
 ```
 
 - `host` と `resources` は必須。エージェントは、これらを集められなければ送らずに失敗で終わる(サーバーは Stale に見える)。
-- `packages`、`containers`、`systemd`、`logins`、`network`、`listeners` は、**省略**と **`null`** を区別する。
+- `packages`、`containers`、`systemd`、`logins`、`network`、`listeners`、`zfs_pools` は、**省略**と **`null`** を区別する。
   - 省略: そのエージェントが集めない(古い版など)。Worker は、その回の受信を「未収集」として記録する。以前の受信で値があっても、それを最新として扱わない(古い値が今の状態に見えないように)。
   - `null`: 集めようとして失敗した。`errors` に理由を入れる(例: `[{"source": "docker", "message": "permission denied"}]`)。Worker は前回の値を消さず、「取得失敗」として扱う。
 - `errors` は省略できる。`{ "source", "message" }` の配列。エージェントが値を上限に収めるために切り詰めたときも、ここに書く。値の一部だけを集められなかったときは、集められた分を送り、理由をここに書く。
@@ -152,7 +152,13 @@ Content-Type: application/json
   - `unit`: socket を作った cgroup の番号を、`/sys/fs/cgroup`(cgroup v2)のディレクトリの inode 番号と突き合わせ、パスの最も深い `.service`、`.socket`、`.scope` の名前を採る。コンテナの cgroup(Docker の `docker-<id>.scope` か `<id>`、Podman の `libpod-<id>.scope`)の中なら、その名前を採る。cgroup が既に消えているか、そのような名前が無いか、cgroup v1 なら `null`(不明)。`unit` は socket を**作ったとき**のプロセスのものなので、使っているサービスと違うことがある: socket の受け渡し(`ssh.socket` など)、カーネルの待ち受け(NFS のマウントに伴うものは、マウントしたプロセスの unit か `null`)、Podman の公開ポート(`podman` を動かしたセッションの `session-N.scope` など)。
   - `container`: Docker のコンテナの名前。コンテナの cgroup の番号(ホストのネットワークを使うもの)か、公開しているポート(inspect の `NetworkSettings.Ports`。プロトコル、ポート、アドレスが一致するもの)から決める。Docker は、`docker-proxy` を使わない設定でも、公開しているポートを自分で待ち受けるので、一覧に現れる。inspect だけにあって待ち受けに無いものは足さない(routed のネットワークなど、ホストでは待ち受けていないものがあるため)。コンテナを集めていないか、失敗したら `null`。
   - プロセスの名前と PID は送らない(ほかのユーザーのプロセスの分は、権限を広げないと読めない)。ファイアウォールの設定も見ない。
+- `zfs_pools`(0.5.0 で足した項目): 読み込まれている ZFS のプールの名前と状態。例: `{ "items": [{ "name": "tank", "state": "ONLINE" }] }`。`state` は ZFS が示す文字をそのまま送る(`ONLINE` が正常)。ZFS が無ければ省略する。一部だけ読めなければ、読めた分と `errors`(`source` は `zfs_pools`)。容量は `disks` に入れる。
+  - `/proc/spl/kstat/zfs/<プール>/state` を読む。`zpool` コマンドは、プールが止まると戻らないことがあるので使わない。`$` で始まる名前(プールを探すときに ZFS が作る一時的なもの)は除く。`zfs` コマンドが無ければ省略する(LXC の中では、コマンドが無くてもホストのプールが見えるため)。
 - `disks` は、ローカルのブロックデバイスのファイルシステムだけ。NFS などのネットワークのファイルシステムは含めない(相手が止まったときに固まらないため)。別のマウントに覆われて、そのパスから見えないものも含めない(容量をパスで読むので、覆った側の値になるため)。
+  - ZFS は、`zfs` コマンドがあれば(0.5.0 から)、マウントごとではなく 1 プール 1 行にする。値は、プールの一番上のデータセットの `used` と、`used` + `available`(スナップショットと zvol を含む)。`mount` は、プールが `/` にあれば `/`、ほかは一番上のデータセットの `mountpoint`、それが無いか `/` ならプールの名前。inode は `null`。マウントごとの容量(statfs)は、空きをプールで共有するので、使用率にならないため。
+  - プールは 1 つずつ名前を渡して `zfs list` で読む(名前を渡さないと、止まったプールを黙って飛ばして成功で終わる)。取れなければその行を送らず、`errors` の `disks` に理由を書く。statfs の値で代えない(約 0% に見え、通知が誤って解消になるため)。締め切りは 1 プール 10 秒で、並べて読む。
+- `mem_used_bytes` は `MemTotal` − `MemAvailable`。`zfs` コマンドがあれば(0.5.0 から)、ZFS のキャッシュ(ARC)のうちすぐ空けられる分(`arcstats` の `size` − `c_min`)も引く。`MemAvailable` は ARC を空きに数えないため。
+- TrueNAS(`midclt` コマンドと `/etc/version` で見分ける)では、`os` を `TrueNAS 25.10.8` の形にし、`reboot_required` は `null`(0.5.0 から)。`/etc/os-release` は元の Debian のままで、apt で更新しないので Debian の見分け方も使えないため。
 
 ## 検証(Worker)
 
@@ -168,12 +174,12 @@ Content-Type: application/json
 
 | 項目 | 制限 |
 |---|---|
-| 文字列 | `agent_version` 64、`hostname` 253、`os`・`kernel` 256、`arch` 32、`mount` 1024、`errors[].source` 32、`errors[].message` 512、`systemd.failed[].unit`・`description` 256、`load` 32、`logins.items[].user`・`tty` 64、`from` 256、`network.interfaces[].name` 32、`state` 32、`addresses[]` 64、`listeners.items[].unit` 256、`addresses[]` 64、そのほか 512 文字まで |
+| 文字列 | `agent_version` 64、`hostname` 253、`os`・`kernel` 256、`arch` 32、`mount` 1024、`errors[].source` 32、`errors[].message` 512、`systemd.failed[].unit`・`description` 256、`load` 32、`logins.items[].user`・`tty` 64、`from` 256、`network.interfaces[].name` 32、`state` 32、`addresses[]` 64、`listeners.items[].unit` 256、`addresses[]` 64、`zfs_pools.items[].name` 256、`state` 32、そのほか 512 文字まで |
 | 時刻 | RFC 3339 |
 | `cpu_percent` | 0〜100 の有限の数 |
 | `load` | 0 以上の有限の数を 3 つ |
 | バイト、`uptime_sec` | 0 以上の安全な整数(2^53 − 1 まで) |
-| 件数 | `disks` 64、`errors` 20、`upgradable` 2000、`containers.items` 500、`repo_digests` 16、`systemd.failed` 100、`logins.items` 5、`network.interfaces` 16、`addresses` 16、`listeners.items` 200、その `addresses` 1〜16 |
+| 件数 | `disks` 64、`errors` 20、`upgradable` 2000、`containers.items` 500、`repo_digests` 16、`systemd.failed` 100、`logins.items` 5、`network.interfaces` 16、`addresses` 16、`listeners.items` 200、その `addresses` 1〜16、`zfs_pools.items` 32 |
 | `listeners.items[].protocol`、`port` | `tcp`・`udp`、1〜65535 の整数 |
 | `health` | `starting`、`healthy`、`unhealthy`、`null` |
 | `restart_count` | 0 以上の安全な整数 |

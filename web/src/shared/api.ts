@@ -184,6 +184,28 @@ export type ListenersDetail = {
 	data: { received_at: string; items: ListenerItem[] } | null;
 };
 
+export type ZfsPool = {
+	name: string;
+	/** ZFS が示す状態。ONLINE が正常(shared/zfs.ts)。 */
+	state: string;
+};
+
+export type ZfsPoolsData = {
+	received_at: string;
+	/** 異常なプールだけ。 */
+	bad: ZfsPool[];
+};
+
+export type ZfsPoolsSummary = {
+	state: PackagesState;
+	data: ZfsPoolsData | null;
+};
+
+export type ZfsPoolsDetail = {
+	state: PackagesState;
+	data: (ZfsPoolsData & { items: ZfsPool[] }) | null;
+};
+
 export type SnapshotSummary = {
 	/** Worker が受け取った時刻。最終受信と Stale の判定に使う。 */
 	received_at: string;
@@ -212,6 +234,7 @@ export type SnapshotSummary = {
 	packages: PackagesSummary;
 	containers: ContainersSummary;
 	systemd: SystemdSummary;
+	zfs_pools: ZfsPoolsSummary;
 };
 
 export type ServerSummary = {
@@ -263,7 +286,10 @@ export type ServerDetailResponse = {
 	agent_release: AgentReleaseInfo | null;
 	server: ServerSummary & {
 		snapshot:
-			| (Omit<SnapshotSummary, "packages" | "containers" | "systemd"> & {
+			| (Omit<
+					SnapshotSummary,
+					"packages" | "containers" | "systemd" | "zfs_pools"
+			  > & {
 					disks: DiskUsage[];
 					errors: CollectError[];
 					packages: PackagesDetail;
@@ -276,6 +302,7 @@ export type ServerDetailResponse = {
 					logins: LoginsDetail;
 					network: NetworkDetail;
 					listeners: ListenersDetail;
+					zfs_pools: ZfsPoolsDetail;
 			  })
 			| null;
 	};

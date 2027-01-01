@@ -1,0 +1,36 @@
+# TrueNAS 用。start.sh が、起動のたびに /run/systemd/system に置く。パッケージの unit(deploy/server-agent.service)と、違いを最小にする。
+[Unit]
+Description=server-dashboard agent (collect and send once)
+Documentation=https://github.com/f8924919/server-dashboard/blob/main/agent/README.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=server-agent
+Group=server-agent
+# /root には root だけが入れるので、この 2 つだけを見せる。
+BindReadOnlyPaths=/root/server-agent/server-agent:/run/server-agent/server-agent
+BindReadOnlyPaths=/root/server-agent/config.json:/run/server-agent/config.json
+ExecStart=/run/server-agent/server-agent -config /run/server-agent/config.json
+# 締め切りの合計(収集全体 130 秒、打ち切ったコマンドの後始末 5 秒、待ち受けているポート 5 秒、送信 30 秒。計 170 秒)より長く。
+TimeoutStartSec=3min
+
+# エージェントは読むだけ。書き込みと権限の昇格を禁じる。
+NoNewPrivileges=yes
+ProtectSystem=strict
+# yes にすると /home に別のマウントが重なり、ローカルの /home の大きさを誤って送る(docs/arch.md)。
+ProtectHome=read-only
+PrivateTmp=yes
+# PrivateDevices=yes の代わり。zfs list が /dev/zfs を使う(誰でも開け、変更の操作は root でないと拒まれる)。
+DevicePolicy=closed
+DeviceAllow=/dev/zfs rw
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+# AF_NETLINK は、IP アドレスと、待ち受けているポートを読むため(docs/arch.md)。
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=
+AmbientCapabilities=

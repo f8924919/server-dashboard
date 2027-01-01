@@ -2,7 +2,7 @@
 
 各サーバーで動き、ホストの情報とリソースを集めて、server-dashboard の Worker に送るエージェントです。systemd の timer から 5 分ごとに起動し、1 回集めて送って終わります。取り込み API の形は [`docs/spec/ingest-api.md`](../docs/spec/ingest-api.md) にあります。
 
-今の版が集めるもの: ホストの情報(OS、カーネル、稼働時間、再起動が必要か)、CPU、ロードアベレージ、メモリ、スワップ、ローカルのディスク(容量と inode)、時計の同期、OS の自動更新の設定、ネットワーク(IP アドレス、通信量、エラー)、待ち受けているポート(TCP と UDP。サービスかコンテナの名前)、直近のログイン 5 件(ユーザー名、接続元、時刻)、失敗した systemd の unit、更新できる OS パッケージ(apt、dnf)、Docker のコンテナの一覧(停止中を含む)。Podman のコンテナは、まだ集めません(「未対応」と送ります)。
+今の版が集めるもの: ホストの情報(OS、カーネル、稼働時間、再起動が必要か)、CPU、ロードアベレージ、メモリ、スワップ、ローカルのディスク(容量と inode)、時計の同期、OS の自動更新の設定、ネットワーク(IP アドレス、通信量、エラー)、待ち受けているポート(TCP と UDP。サービスかコンテナの名前)、直近のログイン 5 件(ユーザー名、接続元、時刻)、失敗した systemd の unit、更新できる OS パッケージ(apt、dnf)、Docker のコンテナの一覧(停止中を含む)、ZFS のプールの容量と状態。Podman のコンテナは、まだ集めません(「未対応」と送ります)。
 
 ## 導入(root で行う)
 
@@ -81,6 +81,62 @@
    ```
 
    送れたら `server-agent: 送信した(next_interval_sec=300)` と出ます(「HTTP 200」とは出ません)。失敗したときの見分け方は、下の「送れないとき」にあります。
+
+## TrueNAS で動かす
+
+TrueNAS(25.10 で確かめる)では apt でパッケージを入れられないので、`.tar.gz` を `/root` に展開し、画面の Init Script から動かします。OS の保護は外しません。公式の使い方ではないので、TrueNAS の大きな版の更新の後は、動いていることを確かめます。
+
+`/root` は TrueNAS のアップデートで引き継がれますが、**OS を入れ直すか、起動ディスクを替えると消えます**。そのときは、この手順をやり直します。プールのデータセットには置きません。見張る相手のプールが止まると、エージェントも動けず、知らせられなくなるためです。
+
+1. TrueNAS の画面の Credentials → Users で、ユーザーを作ります。シェルで `useradd` を使うと、設定に残らず消えます。
+
+   - Username は `server-agent`。Create New Primary Group(同じ名前の主グループ)を選びます。
+   - Disable Password を選びます。SMB Access、TrueNAS Access、Shell Access、SSH Access のどれにもチェックしません(シェルは自動で `nologin` になります)。sudo も与えません。
+
+2. 手元の PC か TrueNAS のシェルで、`server-agent-X.Y.Z-truenas-amd64.tar.gz` を取り、「導入」の 2 と同じように確かめます。
+
+   ```bash
+   curl -fLO https://github.com/f8924919/server-dashboard/releases/download/agent/vX.Y.Z/server-agent-X.Y.Z-truenas-amd64.tar.gz
+   ```
+
+3. TrueNAS のシェルで、root になって展開し、設定を置きます。
+
+   ```bash
+   sudo tar -xzf server-agent-X.Y.Z-truenas-amd64.tar.gz -C /root
+   ```
+
+   ```bash
+   sudo install -m 0600 /root/server-agent/config.example.json /root/server-agent/config.json
+   ```
+
+4. 送らずに、集めた内容を確かめます。timer から動くときと同じ制限の下で動きます。`errors` が無く、`disks` のプールの行の `used_bytes` と `total_bytes`(used + available)が `zfs list` と合えば進みます(`zpool list` の CAP は計算が違うので合いません)。
+
+   ```bash
+   sudo /root/server-agent/start.sh dry-run
+   ```
+
+   ```bash
+   sudo zfs list -p -d 0 -o name,used,available
+   ```
+
+5. `sudo nano /root/server-agent/config.json` で、送信先と Service Token を書きます(「導入」の 5)。`package_manager` は `none` のままにします。TrueNAS のアプリの一覧も集めるなら、ユーザーを `docker` グループに入れて `container_runtime` を `docker` にします(実質 root と同じ権限になります)。
+6. 動かします。すぐに 1 回送ります(最大 30 秒ほど待ちます)。
+
+   ```bash
+   sudo /root/server-agent/start.sh
+   ```
+
+   ```bash
+   sudo journalctl -u server-agent.service -n 20
+   ```
+
+7. 画面の System → Advanced Settings → Init/Shutdown Scripts で、起動のたびに動くようにします。Type は Command、Command は `/root/server-agent/start.sh`、When は Post Init。これを忘れると、再起動の後に動きません(Stale になります)。
+
+- 更新: 2 と 3 の 1 つ目で新しい版を展開し、6 を行います。設定は上書きされません。前の版に戻すときも同じです。
+- `dry-run` の出力(ログインの接続元や、待ち受けているポートを含みます。Token は含みません)は、TrueNAS の journal にも残ります。
+- 動かないとき: `sudo journalctl -t server-agent -n 20`。Init Script の失敗は TrueNAS の画面に出ないので、`start.sh` は理由をここに書きます。
+- 外すとき: 画面で Init Script を消し、`sudo systemctl stop server-agent.timer` で止め、`/root/server-agent` とユーザーを消し、Service Token を失効させます。`/run` の unit は再起動で消えます。
+- TrueNAS のアップデートの前の版で起動し直すと、`/root` もそのときの中身に戻ります。
 
 ## 送れないとき
 
@@ -171,13 +227,24 @@ echo '{"container_runtime":"none","package_manager":"none"}' > /tmp/agent.json &
 
 出力をテストのデータにするときは、ホスト名などの環境固有の値を置き換えてから使います(リポジトリはパブリックです)。
 
-パッケージは `packaging/build.sh <版> <出力先>` で作り、`packaging/test/run.sh` でコンテナの中で入れる・上げる・外すを確かめます(Docker が要ります。CI の `agent-packages` と同じ)。リリースの手順は [`docs/workflow.md`](../docs/workflow.md) の「エージェントのリリース」にあります。
+パッケージは `packaging/build.sh <版> <出力先>` で作り、`packaging/test/run.sh` でコンテナの中で入れる・上げる・外すを確かめます(Docker が要ります。CI の `agent-packages` と同じ)。TrueNAS 用の `.tar.gz` は、CI で `packaging/test/truenas-test.sh` が確かめます(使い捨ての Ubuntu の仮想マシンで root で動かすもので、手元では動かしません)。リリースの手順は [`docs/workflow.md`](../docs/workflow.md) の「エージェントのリリース」にあります。
 
 ## 注意
 
 - コンテナの収集は 30 秒で打ち切ります。一覧を取れなければ `containers` を `null`(取得失敗)として、理由を `errors` に書いて送り、画面では前回の一覧を薄く出します。一部のコンテナの詳細だけを取れなければ(1 個につき 5 秒まで待つ)、名前、イメージ、状態は送ります。画面では、そのコンテナの更新を、同じコンテナの前回の値で判定し(イメージが変わっていないときだけ)、前回の値も無ければ「判定不能(詳細を取れなかった)」と出します。
 - NFS、CIFS、FUSE などのネットワークのファイルシステムは、容量を読みません(相手が止まったときに固まらないため)。ほかのマウントに覆われて見えないディスクも送りません。
 - ローカルのディスクの容量の読み取りも、5 秒で打ち切ってほかの値を送ります。ただし、カーネルの中で止まった読み取りは `SIGKILL` でも消えないので、止まっている間はプロセスが残り、`server-agent.service` は毎回失敗して、約 9 分ごとに 1 つずつ増えます。`ps` で状態が `D` の `server-agent` が並んでいたら、`systemctl disable --now server-agent.timer` で止め、ディスクを調べてください。残ったプロセスは、読み取りが戻るか再起動すると消えます。
+- ZFS は、`zfs` コマンドがあれば、マウントごとではなくプールごとに 1 行を送ります(使用率は、スナップショットと zvol を含むプール全体の値です)。プールの状態は `/proc/spl/kstat/zfs` から読みます。
+  - パッケージの unit は `/dev/zfs` を見せないので、ZFS のある Ubuntu などでは容量を取れず、`disks` のエラーになります。次の drop-in を `/etc/systemd/system/server-agent.service.d/zfs.conf` に置き、`systemctl daemon-reload` します。
+
+    ```ini
+    [Service]
+    PrivateDevices=no
+    DevicePolicy=closed
+    DeviceAllow=/dev/zfs rw
+    ```
+
+  - エラーの数が増えているだけで、状態が `ONLINE` のままのディスクは分かりません。TrueNAS などのアラートのメールと合わせて使います。
 - 再起動が必要かは、Ubuntu では `/var/run/reboot-required`、dnf の系統では `needs-restarting -r`(無ければ `dnf needs-restarting -r`)を、`LC_ALL=C` で実行して判定します。判定できなければ「不明」(`null`)として送ります。
 - 失敗した systemd の unit は、`LC_ALL=C systemctl list-units --state=failed --all --output=json` で読みます(system bus を通るので、専用ユーザーのままで読めます)。10 秒で打ち切り、失敗したら `systemd` を `null` として理由を `errors` に書きます。`--output=json` は systemd 246 から使えるので、それより古い systemd(例: Ubuntu 20.04、EL8)では毎回「取得失敗」になります。systemd で動いていないサーバーでは送りません。
 - 直近のログインは `/var/log/wtmp`(足りなければ、回転した直前の 1 つ)から読みます。端末を開かない ssh(`scp`、コマンドだけの実行)と `sudo`、`su` は記録に残らないので出ません。Ubuntu 24.04 と 26.04 では、画面やシリアルコンソールから直接したログインも出ません(OS の `login` が `wtmp` に書かないため)。tmux のペインの記録は除きます。`wtmp` の無いサーバーでは送りません。OS の更新などでログインの記録が別の仕組みに移り(Ubuntu 26.04 は、`last` は標準で入りませんが、SSH のログインは `wtmp` に残ります)、古い `wtmp` だけが残ったサーバーでは、古いログインが出続けます(時刻で見分けます。そのときは `logins` を `none` にします)。root なら記録を消せるので、侵入の検知には使えません。設定を `no_source` に変えても、次にログインを集められるまでは、前に送った接続元がダッシュボードに残ります。

@@ -27,7 +27,7 @@ PR と `main` への push で動かす。
 |---|---|
 | web | `pnpm check`: Biome(lint と format)、`wrangler types --check` と `tsc -b`、Vitest(workerd とローカルの D1)、`vite build`、ビルドに開発用の入口が無いことの確認、`wrangler deploy --dry-run` |
 | agent | gofmt の確認、go vet、golangci-lint、go test |
-| agent-packages | amd64 と arm64 で、パッケージを作り、入れる・上げる・外すを確かめ、出荷する systemd の unit の制限の下で動かす(Ubuntu の実行機) |
+| agent-packages | amd64 と arm64 で、パッケージを作り、入れる・上げる・外すを確かめ、出荷する systemd の unit の制限の下で動かす(Ubuntu の実行機)。TrueNAS 用は、ファイルの上に作った ZFS のプールで動かす |
 | contract | `fixtures/ingest/` の例を、Worker と agent の両方のテストで読む(独立したジョブではなく、web と agent に含める) |
 
 実際のコマンドと、CI では確かめられないものは、`docs/quality.md` の「確認コマンド」にある。
@@ -47,7 +47,7 @@ PR と `main` への push で動かす。
 
 ## エージェントのリリース
 
-- `main` の上のコミットに `agent/vX.Y.Z` の形のタグを付けて push すると、`.github/workflows/release-agent.yml` が、amd64 と arm64 の `.rpm` と `.deb`、`SHA256SUMS` を GitHub Releases に出し、ビルドの証明(artifact attestation)を付ける。パッケージは nfpm で作る(`agent/packaging/`)。
+- `main` の上のコミットに `agent/vX.Y.Z` の形のタグを付けて push すると、`.github/workflows/release-agent.yml` が、amd64 と arm64 の `.rpm`、`.deb`、TrueNAS 用の `.tar.gz`、`SHA256SUMS` を GitHub Releases に出し、ビルドの証明(artifact attestation)を付ける。パッケージは nfpm で作る(`agent/packaging/`)。
   - タグの形が違うか、タグのコミットが `main` に無ければ、workflow が止める。pre-release(`-rc` など)は扱わない。
   - 付け方の例: `git tag agent/v0.1.0 origin/main && git push origin agent/v0.1.0`。タグを付けるコミットの CI(`agent-packages` を含む)が通っていることを先に確かめる(リリースの workflow は導入の検査を流さない)。
   - 公開の job が途中で落ちたら、そのまま再実行してよい(残った下書きの Release は消してから作り直す)。
