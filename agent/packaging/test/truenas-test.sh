@@ -57,7 +57,13 @@ check() {
 # ZFS のほかのキャッシュは先に空けておく。
 sync
 echo 3 >/proc/sys/vm/drop_caches
-cat /mnt/tank/data/cache >/dev/null
+# 空けた直後の 5 秒は、ZFS が ARC を増やさない(arc_grow_retry)。載るまで読み直す。
+i=0
+until cat /mnt/tank/data/cache >/dev/null && [ "$(awk '$1 == "size" { print $3 }' /proc/spl/kstat/zfs/arcstats)" -gt $((500 << 20)) ]; do
+	i=$((i + 1))
+	[ "$i" -lt 60 ] || fail "ARC に載らない"
+	sleep 1
+done
 check online
 
 zpool offline tank "$IMG/a"
