@@ -213,7 +213,7 @@ func TestCollectContainersFailureSendsNullWithReason(t *testing.T) {
 
 // fixture 自体が、エージェントの制限(Worker と同じ値)に収まっていること。
 func TestFixturesPassAgentValidation(t *testing.T) {
-	for _, name := range []string{"host-only.json", "podman-unsupported.json", "runtime-none.json", "failures.json", "full.json", "containers-edge.json"} {
+	for _, name := range []string{"host-only.json", "podman-unsupported.json", "runtime-none.json", "failures.json", "full.json", "containers-edge.json", "zfs.json"} {
 		t.Run(name, func(t *testing.T) {
 			b, err := os.ReadFile(filepath.Join(fixtures, name))
 			if err != nil {
@@ -511,5 +511,49 @@ func TestListenersMatchFixtures(t *testing.T) {
 	}
 	if len(errs) != 1 || errs[0].Source != "listeners" || !strings.Contains(errs[0].Message, "tcp を読めない") {
 		t.Errorf("errors = %+v", errs)
+	}
+}
+
+// ZFS のあるサーバーの payload が、Worker のテストも読む zfs.json と同じ形で出ること。無ければ省略する。
+func TestZFSPoolsMatchFixtures(t *testing.T) {
+	sys := collect.System{Root: t.TempDir(), HasCommand: func(string) bool { return true }}
+	sys.Proc = filepath.Join(sys.Root, "proc")
+	shapeOf := func(m map[string]any) string {
+		v, ok := m["zfs_pools"]
+		return fmt.Sprintf("%v %s", ok, shape(v))
+	}
+	gathered := func() (map[string]any, []payload.CollectError) {
+		f, errs := collectZFSPools(sys)
+		return marshalValid(t, build(sampleResult(), sections{zfsPools: f}, testNow)), errs
+	}
+
+	got, errs := gathered()
+	if g, w := shapeOf(got), shapeOf(readFixture(t, "full.json")); g != w || errs != nil {
+		t.Errorf("ZFS が無ければ省略: %s、want %s(%+v)", g, w, errs)
+	}
+
+	pool := filepath.Join(sys.Proc, "spl/kstat/zfs/tank")
+	if err := os.MkdirAll(pool, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, errs = gathered()
+	if v, ok := got["zfs_pools"]; !ok || v != nil || len(errs) != 1 || errs[0].Source != "zfs_pools" {
+		t.Errorf("読めなければ null と理由: %v %+v", v, errs)
+	}
+
+	if err := os.WriteFile(filepath.Join(pool, "state"), []byte("ONLINE\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, errs = gathered()
+	if g, w := shapeOf(got), shapeOf(readFixture(t, "zfs.json")); g != w || errs != nil {
+		t.Errorf("形が違う\n got: %s\nwant: %s(%+v)", g, w, errs)
+	}
+
+	if err := os.MkdirAll(filepath.Join(filepath.Dir(pool), "gone"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, errs := collectZFSPools(sys)
+	if f.Value == nil || len(f.Value.Items) != 1 || len(errs) != 1 {
+		t.Errorf("一部の失敗なら、値と理由を送る: %+v %+v", f, errs)
 	}
 }

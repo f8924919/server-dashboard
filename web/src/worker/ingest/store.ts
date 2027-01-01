@@ -22,7 +22,7 @@ function diskUsedMaxRatio(
 type SectionState = "ok" | "failed" | "not_collected";
 
 /**
- * payload の packages、containers、systemd、logins、network、listeners(省略、null、オブジェクトの 3 通り)を、列の値にする。
+ * payload の packages、containers、systemd、logins、network、listeners、zfs_pools(省略、null、オブジェクトの 3 通り)を、列の値にする。
  * - オブジェクト: ok。値を保存する。
  * - null(取得失敗): failed。値は NULL(既存の行では、呼び出し側が上書きしない)。
  * - 省略(未収集): not_collected。前回の値も消す(古い値を今の状態に見せない)。
@@ -125,6 +125,7 @@ export async function storeIngest(
 		received,
 	);
 	const ls = sectionColumns(payload.listeners, received);
+	const zp = sectionColumns(payload.zfs_pools, received);
 	const values = {
 		...row,
 		packagesState: pk.state,
@@ -145,6 +146,9 @@ export async function storeIngest(
 		listenersState: ls.state,
 		listeners: ls.json,
 		listenersOkAt: ls.okAt,
+		zfsPoolsState: zp.state,
+		zfsPools: zp.json,
+		zfsPoolsOkAt: zp.okAt,
 	};
 	// 取得失敗のときは、前回の値とその時刻を残す(docs/spec/ingest-api.md)。
 	const { serverId: _key, ...update } = {
@@ -155,6 +159,7 @@ export async function storeIngest(
 		loginsState: lg.state,
 		networkState: nw.state,
 		listenersState: ls.state,
+		zfsPoolsState: zp.state,
 		...(pk.state === "failed"
 			? {}
 			: { packages: pk.json, packagesOkAt: pk.okAt }),
@@ -171,6 +176,9 @@ export async function storeIngest(
 		...(ls.state === "failed"
 			? {}
 			: { listeners: ls.json, listenersOkAt: ls.okAt }),
+		...(zp.state === "failed"
+			? {}
+			: { zfsPools: zp.json, zfsPoolsOkAt: zp.okAt }),
 	};
 
 	await db.batch([

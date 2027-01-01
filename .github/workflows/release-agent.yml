@@ -1,6 +1,6 @@
 name: Release agent
 
-# エージェントのリリース。タグ agent/vX.Y.Z の push で、.rpm と .deb(amd64、arm64)と SHA256SUMS を
+# エージェントのリリース。タグ agent/vX.Y.Z の push で、.rpm と .deb、TrueNAS 用の .tar.gz(amd64、arm64)と SHA256SUMS を
 # GitHub Release に置き、ビルドの証明を付ける。手順と確かめ方は docs/workflow.md と agent/README.md。
 on:
   push:
@@ -81,6 +81,7 @@ jobs:
           subject-path: |
             dist/*.rpm
             dist/*.deb
+            dist/*.tar.gz
             dist/SHA256SUMS
       # Immutable releases の下でも成果物を付けられるよう、下書きで作り、付けてから公開する。
       - name: Create the release

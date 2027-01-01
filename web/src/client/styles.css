@@ -242,6 +242,8 @@ main {
 }
 .flag {
 	color: var(--ink-2);
+	/* 送られた名前(ZFS のプール)が長くても、はみ出させない。 */
+	overflow-wrap: anywhere;
 }
 .flag-serious {
 	color: var(--serious-ink);
@@ -439,7 +441,8 @@ td .meter .meter-label {
 	display: none;
 }
 .resources .meter {
-	grid-template-columns: 5em minmax(120px, 320px) auto;
+	/* 狭い画面では、右の値(メモリの「使用 / 総量」)を収めるため、棒を縮める。 */
+	grid-template-columns: 5em minmax(40px, 320px) auto;
 	justify-content: start;
 }
 

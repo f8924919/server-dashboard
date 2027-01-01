@@ -1,5 +1,5 @@
 #!/bin/sh
-# エージェントの .rpm と .deb(amd64、arm64)と SHA256SUMS を作る。
+# エージェントの .rpm と .deb、TrueNAS 用の .tar.gz(amd64、arm64)と SHA256SUMS を作る。
 # 使い方: packaging/build.sh <版 x.y.z> <出力先(空か、無いディレクトリ)>
 set -eu
 
@@ -37,7 +37,14 @@ for ARCH in amd64 arm64; do
 		VERSION=$VERSION ARCH=$ARCH \
 			"$WORK/nfpm" package --config packaging/nfpm.yaml --packager "$FORMAT" --target "$OUT"
 	done
+	# TrueNAS 用。展開すると server-agent/ ができる。
+	NAS="$WORK/$ARCH/server-agent"
+	mkdir -p "$NAS"
+	install -m 0755 .build/server-agent deploy/truenas/start.sh "$NAS/"
+	install -m 0644 deploy/truenas/server-agent.service deploy/server-agent.timer deploy/config.example.json "$NAS/"
+	tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner --mode=u+rwX,go+rX,go-w \
+		-C "$WORK/$ARCH" -cf - server-agent | gzip -n >"$OUT/server-agent-$VERSION-truenas-$ARCH.tar.gz"
 done
 
-(cd "$OUT" && sha256sum -- *.rpm *.deb >SHA256SUMS)
+(cd "$OUT" && sha256sum -- *.rpm *.deb *.tar.gz >SHA256SUMS)
 ls -l "$OUT"

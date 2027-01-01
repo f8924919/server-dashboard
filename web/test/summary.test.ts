@@ -73,6 +73,9 @@ function row(over: Partial<SnapshotRow>): SnapshotRow {
 		systemdState: "not_collected",
 		systemd: null,
 		systemdOkAt: null,
+		zfsPoolsState: "not_collected",
+		zfsPools: null,
+		zfsPoolsOkAt: null,
 		...over,
 	} as SnapshotRow;
 }

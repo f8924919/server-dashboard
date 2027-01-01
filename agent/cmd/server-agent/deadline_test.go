@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -125,7 +126,56 @@ func TestRunSendsWhatItHasWhenEverythingHangs(t *testing.T) {
 
 // 出荷する unit の TimeoutStartSec が、最悪の合計より長いこと。
 func TestDeadlinesFitInUnit(t *testing.T) {
-	b, err := os.ReadFile("../../deploy/server-agent.service")
+	for _, path := range []string{"../../deploy/server-agent.service", "../../deploy/truenas/server-agent.service"} {
+		t.Run(path, func(t *testing.T) { deadlinesFitIn(t, path) })
+	}
+}
+
+// TrueNAS の unit は、置き場所と /dev/zfs のほかは、パッケージの unit と同じ制限にする。
+func TestTrueNASUnitDiffersOnlyAsIntended(t *testing.T) {
+	directives := func(path string) map[string]bool {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for line := range strings.SplitSeq(string(b), "\n") {
+			if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+				out[line] = true
+			}
+		}
+		return out
+	}
+	pkg, nas := directives("../../deploy/server-agent.service"), directives("../../deploy/truenas/server-agent.service")
+	diff := map[string]bool{}
+	for d := range pkg {
+		if !nas[d] {
+			diff["-"+d] = true
+		}
+	}
+	for d := range nas {
+		if !pkg[d] {
+			diff["+"+d] = true
+		}
+	}
+	want := map[string]bool{
+		"-ExecStart=/usr/bin/server-agent -config /etc/server-agent/config.json":            true,
+		"+ExecStart=/run/server-agent/server-agent -config /run/server-agent/config.json":   true,
+		"+BindReadOnlyPaths=/root/server-agent/server-agent:/run/server-agent/server-agent": true,
+		"+BindReadOnlyPaths=/root/server-agent/config.json:/run/server-agent/config.json":   true,
+		"-PrivateDevices=yes":         true,
+		"+DevicePolicy=closed":        true,
+		"+DeviceAllow=/dev/zfs rw":    true,
+		"-[Install]":                  true,
+		"-WantedBy=multi-user.target": true,
+	}
+	if !reflect.DeepEqual(diff, want) {
+		t.Errorf("unit の違い = %v", diff)
+	}
+}
+
+func deadlinesFitIn(t *testing.T, path string) {
+	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,5 +203,39 @@ func TestCollectLoginsPartial(t *testing.T) {
 	f, errs := collectLogins(sys, "")
 	if !f.Present || f.Value == nil || len(f.Value.Items) != 1 || len(errs) != 1 || errs[0].Source != "logins" {
 		t.Errorf("読めた分と理由の両方を送る: %+v %+v", f, errs)
+	}
+}
+
+// gather が ZFS のプールを集め、読めなかった理由も送ること。
+func TestGatherIncludesZFSPools(t *testing.T) {
+	sys := slowServer(t, 0, func(string) (collect.FSUsage, error) { return collect.FSUsage{TotalBytes: 1}, nil })
+	sys.Run = func(context.Context, string, ...string) (collect.Output, error) {
+		return collect.Output{Code: 1}, nil
+	}
+	sys.HasCommand = func(name string) bool { return name == "zfs" }
+	for pool, state := range map[string]string{"tank": "DEGRADED\n", "bad": ""} {
+		dir := filepath.Join(sys.Proc, "spl/kstat/zfs", pool)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "state"), []byte(state), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := gather(context.Background(), deps{sys: sys}, config.Config{ContainerRuntime: "none", PackageManager: "none", Logins: config.LoginsNone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	zp := p.ZFSPools.Value
+	if zp == nil || len(zp.Items) != 1 || zp.Items[0] != (payload.ZFSPool{Name: "tank", State: "DEGRADED"}) {
+		t.Errorf("zfs_pools = %+v", zp)
+	}
+	sources := map[string]int{}
+	for _, e := range p.Errors {
+		sources[e.Source]++
+	}
+	// zfs list は 2 つのプールとも失敗し、状態は bad だけ読めない。
+	if sources["disks"] != 2 || sources["zfs_pools"] != 1 {
+		t.Errorf("errors = %+v", p.Errors)
 	}
 }

@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "agent_version": "0.5.0",
+  "collected_at": "2026-12-17T03:00:00Z",
+  "host": {
+    "hostname": "example-nas",
+    "os": "TrueNAS 25.10.8",
+    "kernel": "6.12.33-production+truenas",
+    "arch": "amd64",
+    "uptime_sec": 259200,
+    "reboot_required": null,
+    "clock_synced": true
+  },
+  "resources": {
+    "cpu_percent": 7.5,
+    "load": [
+      0.12,
+      0.2,
+      0.18
+    ],
+    "mem_total_bytes": 16777216000,
+    "mem_used_bytes": 4294967296,
+    "swap_total_bytes": 4294963200,
+    "swap_used_bytes": 1060864,
+    "disks": [
+      {
+        "mount": "/",
+        "total_bytes": 466400000000,
+        "used_bytes": 28400000000,
+        "inodes_total": null,
+        "inodes_used": null
+      },
+      {
+        "mount": "/mnt/tank",
+        "total_bytes": 15920000000000,
+        "used_bytes": 10730000000000,
+        "inodes_total": null,
+        "inodes_used": null
+      }
+    ]
+  },
+  "containers": {
+    "runtime": "none",
+    "supported": false,
+    "items": []
+  },
+  "unknown_future_field": {
+    "ignored": true
+  },
+  "systemd": {
+    "failed": []
+  },
+  "network": {
+    "interfaces": [
+      {
+        "name": "eth0",
+        "state": "up",
+        "addresses": [
+          "192.0.2.1/24",
+          "2001:db8::1/64"
+        ],
+        "rx_bytes": 123456789,
+        "tx_bytes": 98765432,
+        "rx_errors": 0,
+        "tx_errors": 0,
+        "rx_dropped": 33,
+        "tx_dropped": 0
+      },
+      {
+        "name": "wlan0",
+        "state": "down",
+        "addresses": [],
+        "rx_bytes": 0,
+        "tx_bytes": 0,
+        "rx_errors": 0,
+        "tx_errors": 0,
+        "rx_dropped": 0,
+        "tx_dropped": 0
+      }
+    ]
+  },
+  "listeners": {
+    "items": [
+      {
+        "protocol": "tcp",
+        "port": 22,
+        "addresses": [
+          "0.0.0.0",
+          "::"
+        ],
+        "unit": "ssh.service",
+        "container": null
+      }
+    ]
+  },
+  "zfs_pools": {
+    "items": [
+      {
+        "name": "boot-pool",
+        "state": "ONLINE"
+      },
+      {
+        "name": "tank",
+        "state": "ONLINE"
+      }
+    ]
+  }
+}
