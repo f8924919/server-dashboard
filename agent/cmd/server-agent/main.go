@@ -130,6 +130,19 @@ func collectListeners(sys collect.System, names *collect.ContainerNames) (payloa
 	return f, nil
 }
 
+// collectZFSPools は、ZFS のプールの状態を集める。ZFS を使っていなければ省略する。
+func collectZFSPools(sys collect.System) (payload.ZFSPoolsField, []payload.CollectError) {
+	zp, err := collect.ZFSPools(sys)
+	if errors.Is(err, collect.ErrNoZFS) {
+		return payload.ZFSPoolsField{}, nil
+	}
+	f := payload.ZFSPoolsField{Present: true, Value: zp} // 全部の失敗なら zp は nil
+	if err != nil {
+		return f, []payload.CollectError{{Source: "zfs_pools", Message: err.Error()}}
+	}
+	return f, nil
+}
+
 // sections は、host と resources と network のほかに集める項目。どれも省略と取得失敗があり得る。
 type sections struct {
 	autoUpdates payload.AutoUpdatesField
@@ -138,6 +151,7 @@ type sections struct {
 	systemd     payload.SystemdField
 	logins      payload.LoginsField
 	listeners   payload.ListenersField
+	zfsPools    payload.ZFSPoolsField
 }
 
 // build は、集めた値から payload を作る。
@@ -155,6 +169,7 @@ func build(r collect.Result, s sections, now time.Time) payload.Payload {
 		Logins:        s.logins,
 		Network:       r.Network,
 		Listeners:     s.listeners,
+		ZFSPools:      s.zfsPools,
 		Errors:        r.Errors,
 	}
 	payload.Sanitize(&p)
@@ -204,6 +219,8 @@ func gather(ctx context.Context, d deps, cfg config.Config) (payload.Payload, er
 	s.systemd, errs = collectSystemd(ctx, sys)
 	r.Errors = append(r.Errors, errs...)
 	s.logins, errs = collectLogins(sys, cfg.Logins)
+	r.Errors = append(r.Errors, errs...)
+	s.zfsPools, errs = collectZFSPools(sys)
 	r.Errors = append(r.Errors, errs...)
 	return build(r, s, time.Now()), nil
 }

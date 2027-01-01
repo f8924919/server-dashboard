@@ -17,7 +17,7 @@
 CI が PR と `main` で同じものを実行する。それぞれの検査の中身は `docs/workflow.md` の「CI」。
 
 - `web/` で `pnpm check`。通らないもの: 本物の Access と、それが出す JWT の形(テストの JWT は自前の鍵で作る)、本番の D1、実際のデプロイ、ブラウザでの画面の表示(手元では `pnpm dev` と架空のデータで見る)。
-- `agent/` で `gofmt -l .`(何も出なければ合格)、`go vet ./...`、`golangci-lint run ./...`、`go test ./...`。パッケージは CI の `agent-packages`(`packaging/test/`、Docker が要る)。通らないもの: 実機の apt、dnf、Docker、`needs-restarting`、RHEL 系での systemd の制限の下での動作。実機の出力は testdata や fixture にして読ませる。
+- `agent/` で `gofmt -l .`(何も出なければ合格)、`go vet ./...`、`golangci-lint run ./...`、`go test ./...`。パッケージは CI の `agent-packages`(`packaging/test/`、Docker が要る)。通らないもの: 実機の apt、dnf、Docker、`needs-restarting`、RHEL 系での systemd の制限の下での動作、本物の TrueNAS。実機の出力は testdata や fixture にして読ませる。
 
 ## 正解の根拠と、誤りの表れ方
 
