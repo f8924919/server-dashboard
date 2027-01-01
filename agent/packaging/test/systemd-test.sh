@@ -44,6 +44,17 @@ until ss -Hltn 'sport = :18084' | grep -q .; do
 	sleep 0.2
 done
 
+# ネットワーク: 物理のものの上の VLAN と、それが参加するブリッジ(どちらも止めたまま。ケーブルを抜いたときと同じ)。
+# 出てはいけない、VM だけのブリッジの代わり(veth だけが参加する)。Docker のブリッジ(docker0)は、上のコンテナで動いている。
+PHYS=$(ip -j route show default | python3 -I -c 'import json, sys; print(json.load(sys.stdin)[0]["dev"])')
+[ -e "/sys/class/net/$PHYS/device" ] || { echo "既定の経路が物理のものでない: $PHYS" >&2; exit 1; }
+ip link add link "$PHYS" name t-vlan type vlan id 3999
+ip link add t-br type bridge
+ip link set t-vlan master t-br
+ip link add t-vmbr type bridge
+ip link add t-veth type veth peer name t-veth2
+ip link set t-veth master t-vmbr
+
 mkdir -p "$DROPIN"
 cat >"$DROPIN/10-dry-run.conf" <<'EOS'
 [Service]
@@ -72,6 +83,10 @@ EOS
 start_agent "$OUT/no-netlink.json"
 python3 -I "$HERE/check-dry-run.py" no-netlink "$OUT/no-netlink.json"
 
+ip link del t-br
+ip link del t-vlan
+ip link del t-vmbr
+ip link del t-veth
 docker rm -f listen-pub listen-host >/dev/null
 systemctl stop listen-test.service listen-sock.socket
 rm /etc/systemd/system/listen-test.service /etc/systemd/system/listen-sock.socket /etc/systemd/system/listen-sock.service

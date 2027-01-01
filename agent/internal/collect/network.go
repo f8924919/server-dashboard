@@ -40,8 +40,9 @@ func interfaceAddrs() (map[string][]netip.Prefix, error) {
 	return out, nil
 }
 
-// Interfaces は、物理か VM に割り当てられたインターフェースと、既定の経路に使われているものを返す。
-// 並びは、既定の経路のものが先で、その中は名前の順(件数を切り詰めるときに残すため)。
+// Interfaces は、物理か VM に割り当てられたインターフェース、既定の経路に使われているもの、
+// 物理のものを下に持つブリッジ、VLAN、bond を返す。
+// 並びは、既定の経路、物理、ほかの順で、その中は名前の順(件数を切り詰めるときに、後ろから落とすため)。
 func Interfaces(sys System) (*payload.Network, error) {
 	base := filepath.Join(sys.Root, "sys/class/net")
 	entries, err := os.ReadDir(base)
@@ -53,15 +54,29 @@ func Interfaces(sys System) (*payload.Network, error) {
 		return nil, fmt.Errorf("既定の経路を読めない: %w", err)
 	}
 	var names []string
+	rank := map[string]int{}
 	for _, e := range entries {
 		name := e.Name()
-		if _, err := os.Lstat(filepath.Join(base, name, "device")); err == nil || defaults[name] {
-			names = append(names, name)
+		switch {
+		case defaults[name]:
+			rank[name] = 0
+		case isPhysical(base, name):
+			rank[name] = 1
+		default:
+			ok, err := stackedOnPhysical(base, name)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
+			rank[name] = 2
 		}
+		names = append(names, name)
 	}
 	sort.Slice(names, func(i, j int) bool {
-		if a, b := defaults[names[i]], defaults[names[j]]; a != b {
-			return a
+		if a, b := rank[names[i]], rank[names[j]]; a != b {
+			return a < b
 		}
 		return names[i] < names[j]
 	})
@@ -95,6 +110,58 @@ func Interfaces(sys System) (*payload.Network, error) {
 		f.Name = printable(f.Name)
 	}
 	return out, nil
+}
+
+// isPhysical は、物理か、VM に割り当てられたインターフェースか。
+func isPhysical(base, name string) bool {
+	_, err := os.Lstat(filepath.Join(base, name, "device"))
+	return err == nil
+}
+
+// stackedOnPhysical は、ブリッジ、VLAN、bond で、下をたどると物理のインターフェースに着くか。
+// 参加しているかを見るので、ケーブルを抜いていてもよい。Docker のブリッジや、VM だけのブリッジは着かない。
+// 種類を絞るのは、VM ごとに作られる macvtap なども物理のものを下に持つため。
+func stackedOnPhysical(base, name string) (bool, error) {
+	b, err := os.ReadFile(filepath.Join(base, name, "uevent"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	stacked := false
+	for line := range strings.SplitSeq(string(b), "\n") {
+		switch line {
+		case "DEVTYPE=bridge", "DEVTYPE=vlan", "DEVTYPE=bond":
+			stacked = true
+		}
+	}
+	if !stacked {
+		return false, nil
+	}
+	seen := map[string]bool{name: true}
+	for queue := []string{name}; len(queue) > 0; queue = queue[1:] {
+		entries, err := os.ReadDir(filepath.Join(base, queue[0]))
+		if errors.Is(err, fs.ErrNotExist) {
+			// 読む間に消えた。
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		for _, e := range entries {
+			lower, ok := strings.CutPrefix(e.Name(), "lower_")
+			if !ok || seen[lower] {
+				continue
+			}
+			if isPhysical(base, lower) {
+				return true, nil
+			}
+			seen[lower] = true
+			queue = append(queue, lower)
+		}
+	}
+	return false, nil
 }
 
 func readInterface(dir string) (payload.Interface, error) {
