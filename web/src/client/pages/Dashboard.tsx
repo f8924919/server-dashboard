@@ -11,6 +11,7 @@ import { ClockFlag, InodeFlag } from "../health";
 import { PackagesLine } from "../packages";
 import { QueryState } from "../QueryState";
 import { SystemdFlag } from "../systemd";
+import { ZfsFlag } from "../zfs";
 
 export function Dashboard() {
 	const q = useQuery({
@@ -90,6 +91,7 @@ function ServerCard({ server }: { server: ServerSummary }) {
 					</div>
 					<div className="card-flags">
 						<RebootFlag value={s.reboot_required} />
+						<ZfsFlag pools={s.zfs_pools} />
 						<SystemdFlag systemd={s.systemd} />
 						<ClockFlag snapshot={s} />
 						<InodeFlag value={s.inode_used_max_ratio} />

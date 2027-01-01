@@ -10,9 +10,12 @@ import type {
 	ContainersSummary,
 	PackagesSummary,
 	SystemdSummary,
+	ZfsPool,
+	ZfsPoolsSummary,
 } from "../../shared/api";
 import { isUnhealthy } from "../../shared/health";
 import { hasUpdate } from "../../shared/updates";
+import { poolVerdict } from "../../shared/zfs";
 import { CONTAINER_HEALTH } from "../ingest/schema";
 import { judge, type Lookups } from "../registry/judge";
 import type { SnapshotRow } from "./servers";
@@ -167,5 +170,25 @@ export function summarizeSystemd(row: SnapshotRow): SystemdSummary {
 	return {
 		state: row.systemdState === "ok" ? "ok" : "failed",
 		data: { received_at: row.systemdOkAt, failed_count: s.failed.length },
+	};
+}
+
+export function summarizeZfsPools(row: SnapshotRow): ZfsPoolsSummary {
+	if (row.zfsPoolsState === "not_collected") {
+		return { state: "not_collected", data: null };
+	}
+	if (row.zfsPools === null || row.zfsPoolsOkAt === null) return FAILED;
+	const z = parse(row.zfsPools);
+	if (!isObj(z) || !Array.isArray(z.items)) return FAILED;
+	const bad: ZfsPool[] = [];
+	for (const p of z.items) {
+		if (!isObj(p) || !isStr(p.name) || !isStr(p.state)) return FAILED;
+		if (poolVerdict(p.state) === "bad") {
+			bad.push({ name: p.name, state: p.state });
+		}
+	}
+	return {
+		state: row.zfsPoolsState === "ok" ? "ok" : "failed",
+		data: { received_at: row.zfsPoolsOkAt, bad },
 	};
 }
